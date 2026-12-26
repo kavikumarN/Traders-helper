@@ -5,7 +5,7 @@ use domain::{Candle, CashFlow, Levels, Paise, Settings, Trade, TradeInput};
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{error::AppError, signal::Event};
+use crate::{error::AppError, review::Decision, signal::Event};
 
 /// One script per version. A released script never changes; add a new one instead.
 const SCHEMA: &[&str] = &[
@@ -13,6 +13,7 @@ const SCHEMA: &[&str] = &[
     include_str!("schema/2.sql"),
     include_str!("schema/3.sql"),
     include_str!("schema/4.sql"),
+    include_str!("schema/5.sql"),
 ];
 
 pub struct Store {
@@ -369,6 +370,24 @@ impl Store {
             0 => Err(AppError::NotFound),
             _ => Ok(()),
         }
+    }
+
+    pub fn decisions(&self) -> Db<Vec<Decision>> {
+        let mut statement = self.conn.prepare("SELECT rule, decision, note, at FROM rule_decisions ORDER BY rule")?;
+        let decisions = statement
+            .query_map([], |r| {
+                Ok(Decision { rule: r.get("rule")?, decision: parse(r, "decision")?, note: r.get("note")?, at: parse(r, "at")? })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(decisions)
+    }
+
+    pub fn save_decision(&self, d: &Decision) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO rule_decisions (rule, decision, note, at) VALUES (?1, ?2, ?3, ?4)",
+            params![d.rule, text(&d.decision), d.note, text(&d.at)],
+        )?;
+        Ok(())
     }
 
     pub fn save_option_snapshot(&self, at: NaiveDateTime, expiry: NaiveDate, body: &str) -> Db<()> {

@@ -190,6 +190,38 @@ fn a_trade_with_missing_answers_does_not_count_as_clean() {
     assert_eq!(clean(&done), 0);
 }
 
+#[test]
+fn the_report_splits_results_and_measures_the_worst_fall() {
+    let mut trades = vec![
+        closed("a", "2026-12-28 10:00", "2026-12-28 10:20", 1_500_00),
+        closed("b", "2026-12-28 11:00", "2026-12-28 11:20", -800_00),
+        closed("c", "2026-12-29 13:40", "2026-12-29 14:00", -700_00),
+        closed("d", "2026-12-30 10:00", "2026-12-30 10:20", 400_00),
+        closed("paper", "2026-12-30 10:30", "2026-12-30 10:50", 9_000_00),
+        closed("before", "2026-12-18 10:00", "2026-12-18 10:20", 9_000_00),
+    ];
+    trades[1].input.side = Side::Pe;
+    (trades[1].input.index_stop, trades[1].input.index_target) = (Some(26_028_00), Some(25_944_00));
+    trades[2].input.moneyness = Moneyness::Other;
+    trades[3].input.rules[0] = None;
+    trades[4].input.mode = Mode::Paper;
+    let sweeps = [("a".to_owned(), true), ("b".to_owned(), false)].into();
+    let out = report(&settings(), &trades, &[], &sweeps);
+    let of = |name| {
+        let g = out.groups.iter().find(|g| g.name == name).unwrap();
+        (g.trades, g.wins, g.net)
+    };
+    assert_eq!(of(GroupName::All), (4, 2, 400_00));
+    assert_eq!((of(GroupName::Pe), of(GroupName::Afternoon)), ((1, 0, -800_00), (1, 0, -700_00)));
+    assert_eq!((of(GroupName::FollowedRules), of(GroupName::BrokeRule)), ((2, 1, 700_00), (1, 0, -700_00)));
+    assert_eq!((of(GroupName::WithSweep), of(GroupName::WithoutSweep)), ((1, 1, 1_500_00), (1, 0, -800_00)));
+    assert_eq!((of(GroupName::Paper), out.not_noted), ((1, 1, 9_000_00), 1));
+    assert_eq!(out.worst_fall, 1_500_00);
+    assert_eq!(out.broken, [Broken { rule: Break::WrongStrike, trades: 1, net: -700_00 }]);
+    let all = &out.groups[0];
+    assert_eq!((all.average_win, all.average_loss), (Some(950_00), Some(-750_00)));
+}
+
 fn breaks_of(change: impl Fn(&mut Trade)) -> Vec<Break> {
     let mut t = trade("a", "2026-12-28 10:00");
     change(&mut t);

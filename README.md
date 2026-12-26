@@ -43,6 +43,10 @@ The Options screen shows the live NIFTY chain for the expiry your rules allow. A
 
 The SMC screen marks swings, equal highs and lows, liquidity sweeps, breaks of structure, changes of character, order blocks and fair value gaps on Nifty spot, from closed 5 or 15-minute candles. A confirmed mark never moves or disappears. It's background, and never changes the BUY or WAIT decision. Traders define these terms differently, and the definitions used here are in `crates/domain/src/smc.rs`.
 
+## Review
+
+The Review screen splits closed trades since the trial started by side, time of day, rules followed and liquidity sweep before entry, and keeps your decision on each rule. Results mean little before 50 to 100 trades, and the screen says so.
+
 ## Charges
 
 Until you enter a trade's real charges, the app estimates them from [Alice Blue's price list](https://aliceblueonline.com/pricing): ₹20 per order, exchange and SEBI fees with GST, stamp duty and 0.15% securities transaction tax on the sale. It never assumes less than the amount in Settings. The rates are in `crates/domain/src/model.rs`, so update them when they change.

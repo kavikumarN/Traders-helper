@@ -126,7 +126,7 @@ pub struct TrialSummary {
 
 /// Whether the entry rules were all answered and the index levels noted. Without them a trade can't
 /// count as clean, or leaving the form blank would look like discipline.
-fn judged(t: &TradeInput) -> bool {
+pub fn fully_noted(t: &TradeInput) -> bool {
     t.rules.iter().all(Option::is_some) && index_stop_points(t).is_some() && index_target_points(t).is_some()
 }
 
@@ -145,6 +145,6 @@ pub fn trial_summary(settings: &Settings, trades: &[Trade], flows: &[CashFlow]) 
         wins: nets.iter().filter(|n| **n > 0).count() as i64,
         net: nets.iter().sum(),
         average_r: (!closed.is_empty()).then(|| total_r / closed.len() as f64),
-        clean: closed.iter().filter(|t| judged(&t.input) && rule_breaks(settings, trades, flows, t).is_empty()).count() as i64,
+        clean: closed.iter().filter(|t| fully_noted(&t.input) && rule_breaks(settings, trades, flows, t).is_empty()).count() as i64,
     }
 }

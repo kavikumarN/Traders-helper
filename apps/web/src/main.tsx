@@ -6,6 +6,7 @@ import { type Command, TABS, type Tab, readCommand } from "./commands";
 import { Dashboard } from "./Dashboard";
 import { NiftyPage } from "./NiftyPage";
 import { OptionsPage } from "./OptionsPage";
+import { ReviewPage } from "./ReviewPage";
 import { SettingsPage } from "./SettingsPage";
 import { SmcPage } from "./SmcPage";
 import { Stocks } from "./Stocks";
@@ -91,6 +92,8 @@ function App() {
           <TradeLog {...pages} />
         ) : tab === "exits" ? (
           <AutoExits />
+        ) : tab === "review" ? (
+          <ReviewPage />
         ) : (
           <SettingsPage />
         )}

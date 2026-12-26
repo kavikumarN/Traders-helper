@@ -361,6 +361,32 @@ export interface Replay {
   rows: { time: string; close: number; side: SideCheck }[];
 }
 
+export type GroupName =
+  | "all" | "ce" | "pe" | "morning" | "afternoon" | "followed_rules" | "broke_rule" | "with_sweep" | "without_sweep"
+  | "paper";
+
+export interface ReviewGroup {
+  name: GroupName;
+  trades: number;
+  wins: number;
+  net: number;
+  average_win: number | null;
+  average_loss: number | null;
+  average_r: number | null;
+}
+
+export type RuleVerdict = "keep" | "change" | "stop";
+
+export interface Review {
+  groups: ReviewGroup[];
+  broken: { rule: Break; trades: number; net: number }[];
+  worst_fall: number;
+  charges: number;
+  charges_estimated: number;
+  not_noted: number;
+  decisions: { rule: string; decision: RuleVerdict; note: string; at: string }[];
+}
+
 export type Buildup = "long_buildup" | "short_buildup" | "short_covering" | "long_unwinding";
 
 export interface OptionView {
@@ -444,6 +470,9 @@ export const market = {
   replay: (day: string) => request<Replay>("GET", `/signal/replay?day=${day}`),
   addEvent: (event: MarketEvent) => request<void>("POST", "/events", event),
   deleteEvent: (id: string) => request<void>("DELETE", `/events/${id}`),
+  review: () => request<Review>("GET", "/review"),
+  decide: (rule: string, decision: RuleVerdict, note: string) =>
+    request<void>("PUT", `/review/${rule}`, { decision, note }),
   smc: (minutes: string) => request<Smc>("GET", `/smc?minutes=${minutes}`),
   options: (expiry?: string) => request<OptionChain>("GET", `/options${expiry ? `?expiry=${expiry}` : ""}`),
   nifty: () => request<Nifty>("GET", "/nifty"),

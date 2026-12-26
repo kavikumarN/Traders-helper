@@ -101,12 +101,16 @@ impl Trade {
         self.input.exit_at.is_none()
     }
 
+    /// Profit or loss before charges, or `None` while open.
+    pub fn gross(&self) -> Option<Paise> {
+        Some((self.input.exit_premium? - self.input.entry_premium) * self.input.quantity())
+    }
+
     /// Profit or loss after charges, or `None` while open.
     /// Uses an estimate until the real charges are entered.
     pub fn net(&self, settings: &Settings) -> Option<Paise> {
-        let exit = self.input.exit_premium?;
-        let (entry, quantity) = (self.input.entry_premium, self.input.quantity());
-        Some((exit - entry) * quantity - self.input.charges.unwrap_or_else(|| settings.charges(quantity, entry, exit)))
+        let (entry, exit, quantity) = (self.input.entry_premium, self.input.exit_premium?, self.input.quantity());
+        Some(self.gross()? - self.input.charges.unwrap_or_else(|| settings.charges(quantity, entry, exit)))
     }
 
     pub fn result_r(&self, settings: &Settings) -> Option<f64> {

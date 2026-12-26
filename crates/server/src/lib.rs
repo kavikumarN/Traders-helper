@@ -8,6 +8,7 @@ mod market;
 mod news;
 mod nifty;
 mod options;
+mod review;
 mod signal;
 mod smc;
 mod store;
@@ -107,6 +108,8 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/events/{id}", delete(signal::delete_event))
         .route("/options", get(options::view))
         .route("/smc", get(smc::view))
+        .route("/review", get(review::view))
+        .route("/review/{rule}", put(review::decide))
         .route("/nifty", get(nifty::view))
         .route("/nifty/checks", post(nifty::save_check).delete(nifty::clear_checks))
         .route("/nifty/import", post(nifty::import))

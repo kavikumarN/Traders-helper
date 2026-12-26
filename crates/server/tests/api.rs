@@ -472,3 +472,23 @@ async fn smc_uses_closed_candles_and_labels_the_rest_as_forming() {
     }
     assert_eq!(call(&app, "GET", "/api/smc?minutes=7", Value::Null).await.0, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn the_review_covers_logged_trades_and_keeps_decisions() {
+    let url = broker::start().await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    tick(&state).await;
+    call(&app, "POST", "/api/trades", trade(1, "10:00", Some(("10:20", 16000)))).await;
+    let (_, view) = call(&app, "GET", "/api/review", Value::Null).await;
+    let count = |name: &str| view["groups"].as_array().unwrap().iter().find(|g| g["name"] == name).unwrap()["trades"].as_i64().unwrap();
+    // The candles before this entry are saved, so it lands in exactly one of the two sweep groups.
+    assert_eq!((count("all"), count("with_sweep") + count("without_sweep")), (1, 1), "{view}");
+
+    let keep = json!({"decision": "keep", "note": " Works "});
+    assert_eq!(call(&app, "PUT", "/api/review/volume", keep.clone()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "PUT", "/api/review/unknown", keep).await.0, StatusCode::NOT_FOUND);
+    let (_, view) = call(&app, "GET", "/api/review", Value::Null).await;
+    assert_eq!(view["decisions"][0]["note"], "Works");
+}
