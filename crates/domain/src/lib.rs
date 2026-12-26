@@ -1,0 +1,13 @@
+//! Trading rules and account limits. Pure logic: no I/O, no clock.
+//!
+//! Money and prices are integers in paise. Times are IST wall-clock times.
+
+mod limits;
+mod model;
+mod review;
+mod validate;
+
+pub use limits::*;
+pub use model::*;
+pub use review::*;
+pub use validate::*;

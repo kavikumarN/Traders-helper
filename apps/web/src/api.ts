@@ -1,0 +1,183 @@
+/** Money and prices are whole paise. Times are India wall-clock text without a time zone. */
+
+export type Mode = "live" | "paper";
+export type Setup = "pullback" | "opening_range" | "other";
+export type Side = "CE" | "PE";
+export type Moneyness = "atm" | "itm1" | "other";
+export type ExitReason = "stop" | "index_close" | "four_candles" | "target" | "time_exit" | "manual";
+export type Answer = boolean | null;
+export type Block = "paper_only" | "week_loss" | "day_loss" | "day_profit" | "max_buys" | "open_trade";
+export type Break =
+  | "no_stop"
+  | "too_many_lots"
+  | "risk_too_high"
+  | "index_stop_too_wide"
+  | "target_too_close"
+  | "entry_rules_not_met"
+  | "outside_window"
+  | "wrong_expiry"
+  | "paper_only_setup"
+  | "exited_late"
+  | "during_paper_only"
+  | "after_week_loss"
+  | "after_day_loss"
+  | "after_day_profit"
+  | "too_many_buys"
+  | "added_to_open_trade";
+
+export interface TradeInput {
+  mode: Mode;
+  setup: Setup;
+  side: Side;
+  strike: number;
+  expiry: string;
+  moneyness: Moneyness;
+  lots: number;
+  lot_size: number;
+  entry_at: string;
+  entry_premium: number;
+  stop_premium: number | null;
+  target_premium: number | null;
+  index_entry: number | null;
+  index_stop: number | null;
+  index_target: number | null;
+  rules: [Answer, Answer, Answer, Answer, Answer];
+  reason: string;
+  exit_at: string | null;
+  exit_premium: number | null;
+  exit_reason: ExitReason | null;
+  charges: number | null;
+  notes: string;
+}
+
+export interface Trade extends TradeInput {
+  id: string;
+  version: number;
+  one_r: number;
+  void_reason: string | null;
+  has_screenshot: boolean;
+  planned_risk: number | null;
+  net: number | null;
+  result_r: number | null;
+  breaks: Break[];
+}
+
+export interface StopSize {
+  quantity: number;
+  premium_stop: number;
+  index_stop: number;
+  capped_by_rule: boolean;
+}
+
+export interface Dashboard {
+  now: string;
+  in_entry_window: boolean;
+  day: { buys: number; day_net: number; week_r: number; blocks: Block[] };
+  account: {
+    equity: number;
+    peak: number;
+    drawdown_pct: number;
+    stage: "normal" | "reduced_risk" | "paper_only";
+    risk_limit: number;
+  };
+  trial: {
+    taken: number;
+    closed: number;
+    planned: number;
+    wins: number;
+    net: number;
+    average_r: number | null;
+    clean: number;
+  };
+  stop_atm: StopSize | null;
+  stop_itm1: StopSize | null;
+  open_trades: Trade[];
+}
+
+export interface Settings {
+  start_capital: number;
+  trial_start: string;
+  trial_trades: number;
+  lot_size: number;
+  max_lots: number;
+  max_risk: number;
+  risk_includes_charges: boolean;
+  charges_allowance: number;
+  max_buys_per_day: number;
+  day_profit_limit: number;
+  day_loss_limit: number;
+  week_loss_limit_r: number;
+  drawdown_reduce_pct: number;
+  drawdown_paper_pct: number;
+  reduced_risk_pct: number;
+  max_index_stop: number;
+  min_reward_ratio: number;
+  delta_atm: number;
+  delta_itm1: number;
+  tuesday_current_week: boolean;
+}
+
+export interface SettingsDoc {
+  version: number;
+  values: Settings;
+}
+
+export interface CashFlow {
+  id: string;
+  date: string;
+  amount: number;
+  note: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly fields: Record<string, string>,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const file = body instanceof Blob;
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined || file ? {} : { "content-type": "application/json" },
+      body: file ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError("Can't reach the app's server. Check that it's still running.", {});
+  }
+  const text = await response.text();
+  if (!response.ok) {
+    let message = `The server refused the request (${response.status}).`;
+    const fields: Record<string, string> = {};
+    try {
+      const problem = JSON.parse(text) as { message: string; fields?: { field: string; message: string }[] };
+      message = problem.message;
+      for (const f of problem.fields ?? []) fields[f.field] ??= f.message;
+    } catch {
+      // Not one of this server's own errors, so the status is all there is to show.
+    }
+    throw new ApiError(message, fields);
+  }
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const api = {
+  dashboard: () => request<Dashboard>("GET", "/dashboard"),
+  trades: () => request<Trade[]>("GET", "/trades"),
+  createTrade: (id: string, input: TradeInput) => request<Trade>("POST", "/trades", { id, ...input }),
+  updateTrade: (id: string, version: number, input: TradeInput) =>
+    request<Trade>("PUT", `/trades/${id}`, { version, ...input }),
+  voidTrade: (id: string, version: number, reason: string) =>
+    request<void>("POST", `/trades/${id}/void`, { version, reason }),
+  saveScreenshot: (id: string, file: File) => request<void>("PUT", `/trades/${id}/screenshot`, file),
+  settings: () => request<SettingsDoc>("GET", "/settings"),
+  saveSettings: (doc: SettingsDoc) => request<SettingsDoc>("PUT", "/settings", doc),
+  cashFlows: () => request<CashFlow[]>("GET", "/cash-flows"),
+  addCashFlow: (flow: CashFlow) => request<void>("POST", "/cash-flows", flow),
+  deleteCashFlow: (id: string) => request<void>("DELETE", `/cash-flows/${id}`),
+};
