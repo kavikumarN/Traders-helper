@@ -1,6 +1,8 @@
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
+use crate::TICK;
+
 pub type Paise = i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +169,12 @@ pub fn estimated_charges(quantity: i64, buy: Paise, sell: Paise) -> Paise {
 impl Settings {
     pub fn charges(&self, quantity: i64, buy: Paise, sell: Paise) -> Paise {
         estimated_charges(quantity, buy, sell).max(self.charges_allowance)
+    }
+
+    /// How far above the entry a sale has to be to cover all charges, rounded up to a 5-paise tick.
+    pub fn breakeven_charges(&self, quantity: i64, entry: Paise) -> Paise {
+        let each = (self.charges(quantity, entry, entry) + quantity - 1) / quantity;
+        (each + TICK - 1) / TICK * TICK
     }
 }
 

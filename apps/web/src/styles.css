@@ -93,6 +93,7 @@ form:not(.command) { max-width: 1100px; }
   width: 100%; min-height: 30px; padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px;
 }
 .field [aria-invalid="true"] { border-color: var(--bad); }
+button[aria-checked="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .check { display: flex; gap: 8px; align-items: center; accent-color: var(--accent); }
 .choices { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 8px; }
 .choice { border: 0; margin: 0 0 8px; padding: 0; min-width: 0; }

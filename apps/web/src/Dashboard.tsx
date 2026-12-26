@@ -1,5 +1,6 @@
 import { type Dashboard as Data, type StopSize, type Trade, api } from "./api";
 import { dateTime, inR, pointsDown, price, rupees, signedRupees } from "./format";
+import { ExitsLine } from "./LiveExits";
 import { RuleChecker } from "./RuleChecker";
 import { Problem, tone, useLoad } from "./ui";
 import { BLOCKS } from "./words";
@@ -29,6 +30,7 @@ export function Dashboard(props: { onLog: () => void; onOpen: (trade: Trade) => 
         </p>
       )}
       <Verdict data={data} onLog={props.onLog} />
+      <ExitsLine />
       <RuleChecker openTrades={data.open_trades} />
 
       {data.open_trades.length > 0 && (

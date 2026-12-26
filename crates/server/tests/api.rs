@@ -6,7 +6,7 @@ use axum::{
 use chrono::NaiveDateTime;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use server::{AliceBlue, App, Endpoints, NewsFeed, Store, router, tick};
+use server::{AliceBlue, App, Endpoints, NewsFeed, Store, round, router, tick};
 use tower::ServiceExt;
 
 /// Monday 28 December 2026, 11:30 IST.
@@ -491,4 +491,207 @@ async fn the_review_covers_logged_trades_and_keeps_decisions() {
     assert_eq!(call(&app, "PUT", "/api/review/unknown", keep).await.0, StatusCode::NOT_FOUND);
     let (_, view) = call(&app, "GET", "/api/review", Value::Null).await;
     assert_eq!(view["decisions"][0]["note"], "Works");
+}
+
+/// An open 26000 call bought at 150 at 11:00 with its stop at 136, and the same stop at the broker.
+async fn with_open_trade(switches: Value) -> (App, Router, broker::SharedDesk) {
+    let desk = broker::SharedDesk::default();
+    {
+        let mut desk = desk.lock().unwrap();
+        desk.orders = vec![broker::stop_order("136.00", "134.50")];
+        (desk.held, desk.premium) = (65, 150.0);
+    }
+    let url = broker::start_with(desk.clone()).await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    tick(&state).await;
+    assert_eq!(call(&app, "POST", "/api/trades", trade(1, "11:00", None)).await.0, StatusCode::CREATED);
+    assert_eq!(call(&app, "PUT", "/api/exits/switches", switches).await.0, StatusCode::NO_CONTENT);
+    (state, app, desk)
+}
+
+/// One look at the trade at a time of day, with the option at a price.
+async fn look(state: &App, desk: &broker::SharedDesk, time: &str, premium: f64) {
+    {
+        let mut desk = desk.lock().unwrap();
+        (desk.premium, desk.time) = (premium, time[..5].to_owned());
+    }
+    round(state, format!("2026-12-28T{time}").parse().unwrap()).await;
+}
+
+async fn message(app: &Router) -> String {
+    let (_, view) = call(app, "GET", "/api/exits", Value::Null).await;
+    view["trades"][0]["message"].as_str().unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn no_order_is_touched_while_the_switches_are_off() {
+    let desk = broker::SharedDesk::default();
+    let url = broker::start_with(desk.clone()).await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    tick(&state).await;
+    let (_, view) = call(&app, "GET", "/api/exits", Value::Null).await;
+    assert_eq!(view["switches"], json!({"target": false, "trailing": false}), "a new data file starts with both off");
+    call(&app, "POST", "/api/trades", trade(1, "11:00", None)).await;
+    desk.lock().unwrap().orders = vec![broker::stop_order("136.00", "134.50")];
+    for (time, price) in [("11:34:55", 200.0), ("11:35:00", 400.0)] {
+        look(&state, &desk, time, price).await;
+    }
+    assert!(desk.lock().unwrap().changes.is_empty());
+    assert!(message(&app).await.starts_with("Both switches are off"));
+}
+
+#[tokio::test]
+async fn a_real_stop_follows_five_minute_closes() {
+    let (state, app, desk) = with_open_trade(json!({"target": false, "trailing": true})).await;
+    // 165 is over 1R ahead, but the candle hasn't closed.
+    look(&state, &desk, "11:34:55", 165.0).await;
+    assert!(desk.lock().unwrap().changes.is_empty());
+    look(&state, &desk, "11:35:00", 165.0).await;
+    {
+        let desk = desk.lock().unwrap();
+        assert_eq!(desk.changes.len(), 1, "{:?}", desk.changes);
+        let change = &desk.changes[0];
+        assert_eq!((change["brokerOrderId"].clone(), change["orderType"].clone(), change["quantity"].clone()), (json!("ORDER1"), json!("SL"), json!(65)));
+        // Entry plus charges, with the trader's own 1.50 between trigger and limit.
+        assert_eq!((change["slTriggerPrice"].clone(), change["price"].clone()), (json!("151.40"), json!("149.90")));
+    }
+    // A fall doesn't lower it, and the next close 2R ahead starts the trail.
+    look(&state, &desk, "11:35:05", 155.0).await;
+    look(&state, &desk, "11:39:58", 180.0).await;
+    look(&state, &desk, "11:40:03", 181.0).await;
+    look(&state, &desk, "11:40:08", 181.0).await;
+    let changes = desk.lock().unwrap().changes.clone();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert_eq!(changes[1]["slTriggerPrice"], "166.00");
+    let (_, view) = call(&app, "GET", "/api/exits", Value::Null).await;
+    assert_eq!(view["log"][0]["message"], "Asked Alice Blue to raise the stop from 151.40 to 166.00.");
+    assert_eq!(view["log"][0]["real"], true);
+}
+
+#[tokio::test]
+async fn both_switches_sell_at_the_far_target_and_restore_the_stop() {
+    let (state, _, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+    // Four times the first risk of 14 above 150.
+    look(&state, &desk, "11:31:00", 206.5).await;
+    let order = desk.lock().unwrap().orders[0].clone();
+    assert_eq!((order["orderType"].clone(), order["price"].clone()), (json!("LIMIT"), json!("206.00")));
+    look(&state, &desk, "11:31:05", 200.0).await;
+    let order = desk.lock().unwrap().orders[0].clone();
+    assert_eq!((order["orderType"].clone(), order["slTriggerPrice"].clone(), order["price"].clone()), (json!("SL"), json!("136.00"), json!("134.50")));
+}
+
+#[tokio::test]
+async fn anything_unexpected_leaves_the_order_alone() {
+    type Change = fn(&mut broker::Desk);
+    let cases: [(&str, Change); 9] = [
+        ("No open sell order", |d| d.orders.clear()),
+        ("No open sell order", |d| d.orders[0]["orderStatus"] = json!("complete")),
+        ("more than one open sell order", |d| d.orders.push(broker::stop_order("130.00", "129.00"))),
+        ("has triggered", |d| d.orders[0]["orderStatus"] = json!("open")),
+        ("for 130 units", |d| d.orders[0]["quantity"] = json!(130)),
+        ("with 20 filled", |d| d.orders[0]["filledQuantity"] = json!(20)),
+        ("isn't a stop-limit", |d| d.orders[0]["orderType"] = json!("LIMIT")),
+        ("changed format", |d| d.orders[0]["transactionType"] = json!(null)),
+        // Already sold by hand: moving the leftover order nearer could open a short position.
+        ("shows 0 units", |d| d.held = 0),
+    ];
+    for (reason, change) in cases {
+        let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+        change(&mut desk.lock().unwrap());
+        look(&state, &desk, "11:31:00", 210.0).await;
+        assert!(message(&app).await.contains(reason), "{reason}: {}", message(&app).await);
+        assert!(desk.lock().unwrap().changes.is_empty(), "{reason}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_that_does_not_happen_is_not_repeated_forever() {
+    let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+    desk.lock().unwrap().ignores_changes = true;
+    for minute in 31..40 {
+        for second in [0, 5, 30] {
+            look(&state, &desk, &format!("11:{minute}:{second:02}"), 210.0).await;
+        }
+    }
+    assert_eq!(desk.lock().unwrap().changes.len(), 3);
+    assert!(message(&app).await.contains("isn't carrying out the change"));
+}
+
+#[tokio::test]
+async fn paper_trades_only_say_what_would_happen() {
+    let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+    let mut paper = trade(1, "11:00", None);
+    (paper["mode"], paper["version"]) = (json!("paper"), json!(1));
+    assert_eq!(call(&app, "PUT", &format!("/api/trades/{}", id(1)), paper).await.0, StatusCode::OK);
+    look(&state, &desk, "11:34:55", 165.0).await;
+    look(&state, &desk, "11:35:00", 165.0).await;
+    assert_eq!(message(&app).await, "Paper: would raise the stop from 136.00 to 151.40.");
+    look(&state, &desk, "11:35:05", 151.0).await;
+    assert_eq!(message(&app).await, "Paper: the stop at 151.40 was reached with the price at 151.00.");
+    assert!(desk.lock().unwrap().changes.is_empty());
+}
+
+#[tokio::test]
+async fn an_old_or_undated_price_changes_nothing() {
+    for (time, reason) in [("11:25", "last price is from 11:25"), ("", "didn't say how old")] {
+        let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+        {
+            let mut desk = desk.lock().unwrap();
+            (desk.premium, desk.time) = (210.0, time.to_owned());
+        }
+        round(&state, "2026-12-28T11:31:00".parse().unwrap()).await;
+        assert!(message(&app).await.contains(reason), "{}", message(&app).await);
+        assert!(desk.lock().unwrap().changes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_sold_option_is_never_told_to_get_another_stop() {
+    let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+    {
+        let mut desk = desk.lock().unwrap();
+        desk.orders[0]["orderStatus"] = json!("complete");
+        desk.held = 0;
+    }
+    look(&state, &desk, "11:31:00", 210.0).await;
+    assert_eq!(message(&app).await, "Alice Blue shows this option is sold. Close the trade in the log.");
+}
+
+#[tokio::test]
+async fn a_missing_stop_is_asked_for_until_it_is_back() {
+    let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+    look(&state, &desk, "11:31:00", 206.5).await;
+    desk.lock().unwrap().ignores_changes = true;
+    // Even with the switches turned off in between.
+    let off = json!({"target": false, "trailing": false});
+    assert_eq!(call(&app, "PUT", "/api/exits/switches", off).await.0, StatusCode::NO_CONTENT);
+    for second in (5..55).step_by(5) {
+        look(&state, &desk, &format!("11:31:{second:02}"), 200.0).await;
+    }
+    assert!(message(&app).await.contains("There may be no stop"));
+    assert_eq!(desk.lock().unwrap().changes.len(), 6, "one for the target, then one every ten seconds");
+    desk.lock().unwrap().ignores_changes = false;
+    look(&state, &desk, "11:32:05", 200.0).await;
+    look(&state, &desk, "11:32:10", 200.0).await;
+    look(&state, &desk, "11:32:15", 200.0).await;
+    assert_eq!(desk.lock().unwrap().orders[0]["orderType"], "SL");
+    assert!(message(&app).await.starts_with("Both switches are off"));
+}
+
+#[tokio::test]
+async fn a_paper_trade_changed_to_live_starts_again() {
+    let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
+    let mut edit = trade(1, "11:00", None);
+    (edit["mode"], edit["version"]) = (json!("paper"), json!(1));
+    assert_eq!(call(&app, "PUT", &format!("/api/trades/{}", id(1)), edit.clone()).await.0, StatusCode::OK);
+    look(&state, &desk, "11:31:00", 210.0).await;
+    assert!(message(&app).await.contains("would sell at the target"));
+    (edit["mode"], edit["version"]) = (json!("live"), json!(2));
+    assert_eq!(call(&app, "PUT", &format!("/api/trades/{}", id(1)), edit).await.0, StatusCode::OK);
+    look(&state, &desk, "11:31:05", 155.0).await;
+    assert_eq!(message(&app).await, "Watching. Your stop is at 136.00.");
 }

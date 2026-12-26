@@ -2,6 +2,7 @@
 //!
 //! Money and prices are integers in paise. Times are IST wall-clock times.
 
+mod exits;
 mod limits;
 mod market;
 mod model;
@@ -14,6 +15,7 @@ mod study;
 mod trail;
 mod validate;
 
+pub use exits::*;
 pub use limits::*;
 pub use market::*;
 pub use model::*;

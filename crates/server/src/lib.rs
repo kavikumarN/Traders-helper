@@ -3,6 +3,7 @@
 
 mod alice;
 mod error;
+mod exits;
 mod feed;
 mod market;
 mod news;
@@ -42,6 +43,7 @@ use tower_http::{
 
 pub use alice::{AliceBlue, Endpoints};
 pub use error::AppError;
+pub use exits::{guard, round};
 pub use feed::{collect, tick};
 pub use news::{GDELT, GDELT_GAP, NewsFeed};
 pub use store::Store;
@@ -54,6 +56,7 @@ pub struct App {
     news: NewsFeed,
     alice: AliceBlue,
     feed: feed::Feed,
+    exits: exits::Exits,
     clock: fn() -> NaiveDateTime,
 }
 
@@ -65,7 +68,7 @@ pub fn ist_now() -> NaiveDateTime {
 
 impl App {
     pub fn new(store: Store, news: NewsFeed, alice: AliceBlue, clock: fn() -> NaiveDateTime) -> Self {
-        Self { store: Arc::new(Mutex::new(store)), news, alice, feed: feed::Feed::default(), clock }
+        Self { store: Arc::new(Mutex::new(store)), news, alice, feed: feed::Feed::default(), exits: exits::Exits::default(), clock }
     }
 
     /// Runs database work off the async threads.
@@ -110,6 +113,8 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/smc", get(smc::view))
         .route("/review", get(review::view))
         .route("/review/{rule}", put(review::decide))
+        .route("/exits", get(exits::view))
+        .route("/exits/switches", put(exits::save_switches))
         .route("/nifty", get(nifty::view))
         .route("/nifty/checks", post(nifty::save_check).delete(nifty::clear_checks))
         .route("/nifty/import", post(nifty::import))
@@ -533,9 +538,7 @@ async fn simulate_trail(State(app): State<App>, Json(input): Json<TrailInput>) -
     valid(validate_trail(&input))?;
     let (settings, _) = app.with(Store::settings).await?;
     let quantity = settings.lot_size;
-    let per_unit = (settings.charges(quantity, input.entry, input.entry) + quantity - 1) / quantity;
-    // Rounded up to a whole 5-paise tick, so the breakeven stop covers the charges in full.
-    let comparison = compare(&input, (per_unit + 4) / 5 * 5, TrailRules::default());
+    let comparison = compare(&input, settings.breakeven_charges(quantity, input.entry), TrailRules::default());
     let net = |exit: Paise| (exit - input.entry) * quantity - settings.charges(quantity, input.entry, exit);
     Ok(Json(TrailResult {
         quantity,

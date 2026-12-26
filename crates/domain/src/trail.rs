@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{FieldError, Paise};
 
 /// NSE options trade in steps of 5 paise.
-const TICK: Paise = 5;
+pub const TICK: Paise = 5;
 
 /// One closed 5-minute candle after entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -103,7 +103,7 @@ pub fn validate_trail(input: &TrailInput) -> Vec<FieldError> {
 /// `charges` is the round-trip cost per unit, so that a breakeven stop really breaks even.
 pub fn compare(input: &TrailInput, charges: Paise, rules: TrailRules) -> Comparison {
     let quick_target = input.entry + (input.entry / 100).max(TICK);
-    let far_target = input.entry + ((input.entry - input.stop) as f64 * rules.far_target) as Paise;
+    let far_target = rules.far_target_price(input.entry, input.stop);
     let swings: Paise = input.bars.iter().map(|b| b.high - b.low).sum();
     Comparison {
         rules,
@@ -117,8 +117,6 @@ pub fn compare(input: &TrailInput, charges: Paise, rules: TrailRules) -> Compari
 }
 
 fn run(input: &TrailInput, charges: Paise, rules: TrailRules, target: Option<Paise>, trailing: bool) -> Path {
-    let first_risk = (input.entry - input.stop) as f64;
-    let ahead = |multiple: f64| input.entry + (first_risk * multiple) as Paise;
     let mut stop = input.stop;
     let mut best_close = Paise::MIN;
     let mut stops = Vec::new();
@@ -140,16 +138,7 @@ fn run(input: &TrailInput, charges: Paise, rules: TrailRules, target: Option<Pai
             return Path { stops, exit: bar.close, ending: Ending::Idle };
         }
         if trailing {
-            let wanted = if best_close >= ahead(rules.trail_from) {
-                best_close - (first_risk * rules.trail_by) as Paise
-            } else if best_close >= ahead(rules.breakeven_at) {
-                input.entry + charges
-            } else {
-                stop
-            };
-            // Only ever up, on a valid tick, and always below the current price.
-            let wanted = wanted.min(bar.close - TICK);
-            stop = stop.max(wanted - wanted.rem_euclid(TICK));
+            stop = rules.raised_stop((input.entry, input.stop, charges), stop, best_close, bar.close);
         }
     }
     let exit = input.bars.last().map_or(input.entry, |b| b.close);

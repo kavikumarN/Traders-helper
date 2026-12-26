@@ -17,5 +17,5 @@ async fn login(Query(_): Query<HashMap<String, String>>) -> Redirect {
 async fn main() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8790").await?;
     println!("Use app code CODE1 and secret SECRET1.");
-    axum::serve(listener, broker::routes().route("/login", get(login))).await
+    axum::serve(listener, broker::routes(broker::SharedDesk::default()).route("/login", get(login))).await
 }

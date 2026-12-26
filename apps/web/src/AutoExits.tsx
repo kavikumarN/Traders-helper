@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { ApiError, type TrailBar, type TrailPath, type TrailResult, api } from "./api";
 import { price, signedRupees, toPaise } from "./format";
 import { readBars } from "./candles";
+import { LiveExits } from "./LiveExits";
 import { Field, Problem, messageOf, tone } from "./ui";
 
 const LEVELS = { entry: "150", stop: "136", target: "178" };
@@ -67,11 +68,10 @@ export function AutoExits() {
 
   return (
     <>
-      <h1>Auto target and trailing stop simulator</h1>
-      <p className="notice">
-        This only replays candles. It can't place or change an order. Keep your current exit rules for live trades during
-        the trial.
-      </p>
+      <h1>Auto target and trailing stop</h1>
+      <LiveExits />
+      <h2>Simulator</h2>
+      <p className="muted">This part only replays candles you type in. It never touches an order.</p>
       <form
         onSubmit={(e: FormEvent) => {
           e.preventDefault();

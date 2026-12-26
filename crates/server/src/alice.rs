@@ -118,6 +118,34 @@ pub struct Strike {
     pub pe: Leg,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderKind {
+    StopLimit { trigger: Paise, limit: Paise },
+    Limit,
+    Other,
+}
+
+/// One line of the order book.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Order {
+    id: String,
+    pub token: String,
+    pub is_sell: bool,
+    pub is_open: bool,
+    /// A stop order whose trigger price hasn't been reached.
+    pub is_waiting: bool,
+    pub quantity: i64,
+    pub filled: i64,
+    pub kind: OrderKind,
+}
+
+/// What to change an order to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewTerms {
+    StopLimit { trigger: Paise, limit: Paise },
+    Limit { price: Paise },
+}
+
 #[derive(Clone)]
 pub struct AliceBlue {
     client: reqwest::Client,
@@ -282,6 +310,42 @@ impl AliceBlue {
     async fn post(&self, path: &str, body: Value, today: NaiveDate) -> Result<Value, AppError> {
         let url = format!("{}{path}", self.endpoints.api);
         self.send(self.client.post(url).bearer_auth(self.token(today)?).json(&body)).await
+    }
+
+    async fn get(&self, path: &str, today: NaiveDate) -> Result<Value, AppError> {
+        let url = format!("{}{path}", self.endpoints.api);
+        self.send(self.client.get(url).bearer_auth(self.token(today)?)).await
+    }
+
+    /// Today's NIFTY option orders.
+    pub async fn orders(&self, today: NaiveDate) -> Result<Vec<Order>, AppError> {
+        let reply = self.get("/open-api/od/v1/orders/book", today).await?;
+        rows(&reply).filter(|row| is_nifty(row)).map(order).collect::<Option<_>>().ok_or_else(|| {
+            // Skipping an unreadable order could hide a second exit order.
+            AppError::Upstream("Alice Blue's order book has changed format, so the app isn't touching any order.".into())
+        })
+    }
+
+    /// Units of one NIFTY option held now, after buys and sells.
+    pub async fn net_quantity(&self, token: &str, today: NaiveDate) -> Result<Option<i64>, AppError> {
+        let reply = self.get("/open-api/od/v1/positions", today).await?;
+        let held = rows(&reply).filter(|row| is_nifty(row) && label(row, "instrumentId").as_deref() == Some(token));
+        Ok(held.map(|row| number(row, "netQuantity").map(|n| n as i64)).sum::<Option<i64>>())
+    }
+
+    /// Changes an order that is already at Alice Blue. This app has no call that places a new one.
+    pub async fn modify_order(&self, order: &Order, terms: NewTerms, today: NaiveDate) -> Result<(), AppError> {
+        let text = |p: Paise| format!("{}.{:02}", p / 100, p % 100);
+        let (kind, trigger, price) = match terms {
+            NewTerms::StopLimit { trigger, limit } => ("SL", text(trigger), text(limit)),
+            NewTerms::Limit { price } => ("LIMIT", String::new(), text(price)),
+        };
+        let body = json!({
+            "brokerOrderId": order.id, "quantity": order.quantity, "orderType": kind, "slTriggerPrice": trigger,
+            "price": price, "slLegPrice": "", "trailingSlAmount": "", "targetLegPrice": "", "validity": "DAY",
+            "disclosedQuantity": "0", "marketProtectionPercent": "", "deviceId": "",
+        });
+        self.post("/open-api/od/v1/orders/modify", body, today).await.map(drop)
     }
 
     async fn contract_file(&self, name: &str) -> Result<String, AppError> {
@@ -475,6 +539,34 @@ fn candle(row: &Value) -> Option<Candle> {
     };
     let sane = candle.low > 0 && candle.low <= candle.open.min(candle.close) && candle.high >= candle.open.max(candle.close);
     sane.then_some(candle)
+}
+
+/// Share and option numbers can overlap, so the name has to match as well.
+fn is_nifty(row: &Value) -> bool {
+    row.get("tradingSymbol").and_then(Value::as_str).is_some_and(|name| name.starts_with("NIFTY"))
+}
+
+fn order(row: &Value) -> Option<Order> {
+    let word = |key: &str| Some(row.get(key)?.as_str()?.trim().to_uppercase());
+    let ended = ["COMPLETE", "COMPLETED", "REJECTED", "CANCELLED", "CANCELED", "EXPIRED"];
+    Some(Order {
+        id: label(row, "brokerOrderId")?,
+        token: label(row, "instrumentId")?,
+        is_sell: match word("transactionType")?.as_str() {
+            "SELL" | "S" => true,
+            "BUY" | "B" => false,
+            _ => return None,
+        },
+        is_open: !ended.contains(&word("orderStatus")?.as_str()),
+        is_waiting: word("orderStatus")?.contains("TRIGGER") && !word("orderStatus")?.contains("TRIGGERED"),
+        quantity: number(row, "quantity")? as i64,
+        filled: number(row, "filledQuantity")? as i64,
+        kind: match word("orderType")?.as_str() {
+            "SL" => OrderKind::StopLimit { trigger: paise(row, "slTriggerPrice")?, limit: paise(row, "price")? },
+            "LIMIT" | "L" => OrderKind::Limit,
+            _ => OrderKind::Other,
+        },
+    })
 }
 
 fn leg(row: &Value) -> Option<Leg> {

@@ -1,8 +1,8 @@
 # Traders Helper
 
-A local app that helps one trader follow their own NIFTY option rules and measure the results. It places no orders and gives no investment advice.
+A local app that helps one trader follow their own NIFTY option rules and measure the results. It never opens a trade and gives no investment advice. If you switch it on, it can move the exit order you already placed.
 
-**Working now:** trade log, risk limits, dashboard, stock pages and an auto exit simulator. Prices are real once you connect Alice Blue. Until then, every price, volume and chart is made up and labelled as a sample.
+**What it has:** a rule checker, risk limits, trade log, stock pages, options, SMC marks, a review screen and automatic exits. Prices are real once you connect Alice Blue. Until then, every price, volume and chart is made up and labelled as a sample.
 
 ## Keys
 
@@ -31,9 +31,17 @@ A signal needs a touch of EMA 21 or VWAP (within 5 points) in the last 6 candles
 
 ## Auto exits
 
-The simulator replays an option's candles after entry and compares four exits for one lot: selling at +1% of the premium, a fixed target, a stop that follows the price up, and that stop with a far target 4R ahead. It can't change an order.
+The simulator replays an option's candles after entry and compares four exits for one lot: selling at +1% of the premium, a fixed target, a stop that follows the price up, and that stop with a far target 4R ahead.
 
 1R is the entry premium minus the first stop. A close 1R ahead moves the stop to entry plus charges. From a close 2R ahead, the stop sits 1R below the best close. It never moves down, and only moves when a candle has closed. The rules are in `crates/domain/src/trail.rs`.
+
+### Real orders
+
+Two switches on the Auto exits screen, both off at first, let the app change your real stop order while a logged trade is open. **This has only been tested against a pretend order book.** You place the trade and its SL order yourself, then log it.
+
+The app modifies that one order and never adds another. Before every change it reads the order again, and it leaves everything alone unless there is exactly one open SL sell order for that option, for the same quantity, with nothing filled, and Alice Blue shows the same quantity held. At the target it turns the stop into a limit order, and puts the stop back if the price falls away before it fills.
+
+Paper trades follow the same steps without any order, so you can compare them with your chart first. Exits on a 5-minute close, after 4 candles and at 15:10 stay with you. Alice Blue accepts order changes only from a fixed IP address registered with them. The code is in `crates/server/src/exits.rs`.
 
 ## Options
 
@@ -82,7 +90,7 @@ You need an app from [Alice Blue's developer portal](https://a3.aliceblueonline.
 
 Log in once each trading day. While the app is open, it saves one-minute candles for Nifty, Bank Nifty, the 50 Nifty stocks and the Bank Nifty heavyweights, plus a Nifty option chain every minute the market is open. Missed candles are filled in later. Missed option chains can't be.
 
-The app code, API secret and day's session are in `data/alice-blue.json`, which Git ignores. Never share that file. The app only reads market data and has no code to place an order.
+The app code, API secret and day's session are in `data/alice-blue.json`, which Git ignores. Never share that file. The app reads market data, and has no code to place a new order. The only order it can change is described under Auto exits.
 
 ## Layout
 

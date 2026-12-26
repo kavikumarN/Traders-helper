@@ -2,15 +2,69 @@
 
 use axum::{
     Json, Router,
+    extract::State,
     http::HeaderMap,
     routing::{get, post},
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDateTime, Timelike, Weekday};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
 
 pub const SESSION: &str = "SESSION-TOKEN";
 pub const VOLUME: i64 = 1000;
+
+/// The orders, position and option price that a test can change while the app is running.
+#[derive(Default)]
+pub struct Desk {
+    pub orders: Vec<Value>,
+    pub held: i64,
+    /// 0 leaves the usual made-up quote.
+    pub premium: f64,
+    /// When that price was traded.
+    pub time: String,
+    /// Every request to change an order.
+    pub changes: Vec<Value>,
+    /// Says yes to changes without making them.
+    pub ignores_changes: bool,
+}
+
+pub type SharedDesk = Arc<Mutex<Desk>>;
+
+/// A stop order for one lot of the 26000 call.
+#[allow(dead_code, reason = "the example has no orders")]
+pub fn stop_order(trigger: &str, limit: &str) -> Value {
+    json!({
+        "brokerOrderId": "ORDER1", "exchange": "NFO", "tradingSymbol": "NIFTY05JAN27C26000", "instrumentId": "26000C",
+        "transactionType": "SELL", "quantity": 65, "filledQuantity": 0, "pendingQuantity": 65, "product": "INTRADAY",
+        "orderType": "SL", "price": limit, "slTriggerPrice": trigger, "orderStatus": "trigger pending"
+    })
+}
+
+async fn order_book(State(desk): State<SharedDesk>, headers: HeaderMap) -> Json<Value> {
+    if !allowed(&headers) {
+        return not_ok("Session Expired");
+    }
+    Json(json!({ "status": "Ok", "message": "Success", "result": desk.lock().unwrap().orders }))
+}
+
+async fn positions(State(desk): State<SharedDesk>) -> Json<Value> {
+    let held = desk.lock().unwrap().held;
+    let row = json!({ "instrumentId": "26000C", "tradingSymbol": "NIFTY05JAN27C26000", "netQuantity": held });
+    Json(json!({ "status": "Ok", "message": "Success", "result": [row] }))
+}
+
+async fn modify(State(desk): State<SharedDesk>, Json(body): Json<Value>) -> Json<Value> {
+    let mut desk = desk.lock().unwrap();
+    desk.changes.push(body.clone());
+    if !desk.ignores_changes {
+        let order = desk.orders.iter_mut().find(|o| o["brokerOrderId"] == body["brokerOrderId"]).unwrap();
+        for key in ["orderType", "slTriggerPrice", "price"] {
+            order[key] = body[key].clone();
+        }
+    }
+    Json(json!({ "status": "Ok", "message": "Success", "result": [{ "brokerOrderId": body["brokerOrderId"] }] }))
+}
 
 fn not_ok(message: &str) -> Json<Value> {
     Json(json!({ "stat": "Not_ok", "emsg": message }))
@@ -29,9 +83,17 @@ async fn user_details(Json(body): Json<Value>) -> Json<Value> {
     }
 }
 
-async fn ohlc(headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> {
+async fn ohlc(State(desk): State<SharedDesk>, headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> {
     if !allowed(&headers) {
         return not_ok("Session Expired");
+    }
+    let premium = desk.lock().unwrap().premium;
+    if premium > 0.0 && body[0]["exchange"] == "NFO" {
+        let row = json!({
+            "tk": body[0]["token"], "ltp": premium, "open": premium, "high": premium, "low": premium, "close": premium,
+            "volume": 1, "ft": desk.lock().unwrap().time
+        });
+        return Json(json!({ "status": "Ok", "message": "Success", "reason": null, "result": [row] }));
     }
     let scale = |r: &Value| if r["exchange"] == "NSE::index" { 20.0 } else { 1.0 };
     let rows: Vec<Value> = body.as_array().unwrap().iter().map(|r| json!({
@@ -122,21 +184,30 @@ async fn derivatives() -> &'static str {
     "Exch,Symbol,Option Type,Lot Size,Token\nNFO,BANKNIFTY,CE,30,1\nNFO,NIFTY,XX,65,2\nNFO,NIFTY,CE,65,3\n"
 }
 
-pub fn routes() -> Router {
+pub fn routes(desk: SharedDesk) -> Router {
     Router::new()
         .route("/open-api/od/v1/vendor/getUserDetails", post(user_details))
         .route("/open-api/od/ChartAPIService/chart/get/multi/ohlc", post(ohlc))
         .route("/open-api/od/ChartAPIService/api/chart/history", post(history))
         .route("/obrest/optionChain/getUnderlyingExp", post(expiries))
         .route("/obrest/optionChain/getOptionChain", post(chain))
+        .route("/open-api/od/v1/orders/book", get(order_book))
+        .route("/open-api/od/v1/orders/modify", post(modify))
+        .route("/open-api/od/v1/positions", get(positions))
         .route("/contracts/NSE.csv", get(shares))
         .route("/contracts/NFO.csv", get(derivatives))
+        .with_state(desk)
 }
 
 #[allow(dead_code, reason = "the example serves the routes itself")]
 pub async fn start() -> String {
+    start_with(SharedDesk::default()).await
+}
+
+#[allow(dead_code, reason = "the example serves the routes itself")]
+pub async fn start_with(desk: SharedDesk) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, routes()).await });
+    tokio::spawn(async move { axum::serve(listener, routes(desk)).await });
     format!("http://{address}")
 }

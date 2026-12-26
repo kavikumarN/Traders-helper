@@ -217,6 +217,8 @@ export const api = {
   voidTrade: (id: string, version: number, reason: string) =>
     request<void>("POST", `/trades/${id}/void`, { version, reason }),
   saveScreenshot: (id: string, file: File) => request<void>("PUT", `/trades/${id}/screenshot`, file),
+  exits: () => request<ExitsView>("GET", "/exits"),
+  saveSwitches: (switches: Switches) => request<void>("PUT", "/exits/switches", switches),
   simulateTrail: (input: { entry: number; stop: number; target: number; bars: TrailBar[] }) =>
     request<TrailResult>("POST", "/trail", input),
   settings: () => request<SettingsDoc>("GET", "/settings"),
@@ -359,6 +361,18 @@ export interface Replay {
   candles: number;
   levels: Levels;
   rows: { time: string; close: number; side: SideCheck }[];
+}
+
+export interface Switches {
+  target: boolean;
+  trailing: boolean;
+}
+
+export interface ExitsView {
+  connected: boolean;
+  switches: Switches;
+  trades: { trade_id: string; at: string; price: number | null; message: string; needs_you: boolean }[];
+  log: { trade_id: string; at: string; real: boolean; message: string }[];
 }
 
 export type GroupName =

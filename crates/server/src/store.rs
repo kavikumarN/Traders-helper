@@ -5,7 +5,12 @@ use domain::{Candle, CashFlow, Levels, Paise, Settings, Trade, TradeInput};
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{error::AppError, review::Decision, signal::Event};
+use crate::{
+    error::AppError,
+    exits::{ExitState, LogLine, Switches},
+    review::Decision,
+    signal::Event,
+};
 
 /// One script per version. A released script never changes; add a new one instead.
 const SCHEMA: &[&str] = &[
@@ -14,6 +19,7 @@ const SCHEMA: &[&str] = &[
     include_str!("schema/3.sql"),
     include_str!("schema/4.sql"),
     include_str!("schema/5.sql"),
+    include_str!("schema/6.sql"),
 ];
 
 pub struct Store {
@@ -388,6 +394,65 @@ impl Store {
             params![d.rule, text(&d.decision), d.note, text(&d.at)],
         )?;
         Ok(())
+    }
+
+    pub fn switches(&self) -> Db<Switches> {
+        Ok(self.conn.query_row("SELECT target, trailing FROM exit_switches", [], |r| {
+            Ok(Switches { target: r.get(0)?, trailing: r.get(1)? })
+        })?)
+    }
+
+    pub fn save_switches(&self, s: Switches) -> Db<()> {
+        self.conn.execute("UPDATE exit_switches SET target = ?1, trailing = ?2", params![s.target, s.trailing])?;
+        Ok(())
+    }
+
+    pub fn exit_state(&self, trade_id: &str) -> Db<Option<ExitState>> {
+        let state = self
+            .conn
+            .query_row("SELECT * FROM exit_states WHERE trade_id = ?1", [trade_id], |r| {
+                Ok(ExitState {
+                    option: r.get("option")?,
+                    token: r.get("token")?,
+                    stop: r.get("stop")?,
+                    gap: r.get("gap")?,
+                    best_close: r.get("best_close")?,
+                    last_close: r.get("last_close")?,
+                    at_target: r.get("at_target")?,
+                    finished: r.get("finished")?,
+                })
+            })
+            .optional()?;
+        Ok(state)
+    }
+
+    pub fn save_exit_state(&self, trade_id: &str, s: &ExitState) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO exit_states
+                (trade_id, option, token, stop, gap, best_close, last_close, at_target, finished)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![trade_id, s.option, s.token, s.stop, s.gap, s.best_close, s.last_close, s.at_target, s.finished],
+        )?;
+        Ok(())
+    }
+
+    pub fn log_exit(&self, line: &LogLine) -> Db<()> {
+        self.conn.execute(
+            "INSERT INTO exit_log (trade_id, at, real, message) VALUES (?1, ?2, ?3, ?4)",
+            params![line.trade_id, text(&line.at), line.real, line.message],
+        )?;
+        Ok(())
+    }
+
+    /// The latest lines, newest first.
+    pub fn exit_log(&self) -> Db<Vec<LogLine>> {
+        let mut statement = self.conn.prepare("SELECT * FROM exit_log ORDER BY id DESC LIMIT 100")?;
+        let lines = statement
+            .query_map([], |r| {
+                Ok(LogLine { trade_id: r.get("trade_id")?, at: parse(r, "at")?, real: r.get("real")?, message: r.get("message")? })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(lines)
     }
 
     pub fn save_option_snapshot(&self, at: NaiveDateTime, expiry: NaiveDate, body: &str) -> Db<()> {

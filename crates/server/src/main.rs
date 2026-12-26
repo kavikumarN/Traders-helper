@@ -1,6 +1,6 @@
 use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
 
-use server::{AliceBlue, App, Endpoints, GDELT, GDELT_GAP, NewsFeed, Store, collect, ist_now, router};
+use server::{AliceBlue, App, Endpoints, GDELT, GDELT_GAP, NewsFeed, Store, collect, guard, ist_now, router};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -31,6 +31,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let alice = AliceBlue::new(endpoints, Some(data_dir.join("alice-blue.json")))?;
     let app = App::new(store, news, alice, ist_now);
     tokio::spawn(collect(app.clone()));
+    tokio::spawn(guard(app.clone()));
     let web_dir = web_dir.join("index.html").exists().then_some(web_dir);
     if web_dir.is_none() {
         tracing::warn!("the web app isn't built, so only the API is available");
