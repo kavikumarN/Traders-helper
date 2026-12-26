@@ -39,6 +39,10 @@ The simulator replays an option's candles after entry and compares four exits fo
 
 The Options screen shows the live NIFTY chain for the expiry your rules allow. Alice Blue sends no volatility or Greeks, so the app works them out from the premiums with the Black-76 formula. They are estimates, and open interest is background, not a signal. The formulas are in `crates/domain/src/options.rs`.
 
+## SMC
+
+The SMC screen marks swings, equal highs and lows, liquidity sweeps, breaks of structure, changes of character, order blocks and fair value gaps on Nifty spot, from closed 5 or 15-minute candles. A confirmed mark never moves or disappears. It's background, and never changes the BUY or WAIT decision. Traders define these terms differently, and the definitions used here are in `crates/domain/src/smc.rs`.
+
 ## Charges
 
 Until you enter a trade's real charges, the app estimates them from [Alice Blue's price list](https://aliceblueonline.com/pricing): ₹20 per order, exchange and SEBI fees with GST, stamp duty and 0.15% securities transaction tax on the sale. It never assumes less than the amount in Settings. The rates are in `crates/domain/src/model.rs`, so update them when they change.

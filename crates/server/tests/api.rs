@@ -453,3 +453,22 @@ async fn options_are_live_or_absent() {
     assert_eq!(near["expiry_ok"], false);
     assert_eq!(call(&app, "GET", "/api/options?expiry=2026-12-30", Value::Null).await.0, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn smc_uses_closed_candles_and_labels_the_rest_as_forming() {
+    let url = broker::start().await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    tick(&state).await;
+    // It's 11:30, so the last closed 15-minute candle began at 11:15.
+    for (minutes, last) in [(5, "2026-12-28T11:25:00"), (15, "2026-12-28T11:15:00")] {
+        let (status, view) = call(&app, "GET", &format!("/api/smc?minutes={minutes}"), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert_eq!(view["candles"].as_array().unwrap().last().unwrap()["time"], last);
+        let marks = view["marks"].as_array().unwrap();
+        assert!(!marks.is_empty() && marks.iter().all(|m| m["confirmed"].as_str().unwrap() <= last));
+        assert!(view["forming"].as_array().unwrap().iter().all(|m| m["confirmed"].as_str().unwrap() > last));
+    }
+    assert_eq!(call(&app, "GET", "/api/smc?minutes=7", Value::Null).await.0, StatusCode::BAD_REQUEST);
+}

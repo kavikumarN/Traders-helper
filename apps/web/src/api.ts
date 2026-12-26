@@ -391,6 +391,28 @@ export interface OptionChain {
   most_put_oi: number | null;
 }
 
+export type Direction = "up" | "down";
+
+export interface SmcMark {
+  kind: "equal_levels" | "sweep" | "break_of_structure" | "change_of_character" | "order_block" | "fair_value_gap";
+  /** Only on sweeps. */
+  level?: "swing" | "equal" | "previous_day";
+  direction: Direction;
+  from: string;
+  confirmed: string;
+  low: number;
+  high: number;
+}
+
+export interface Smc extends Chart {
+  trend: Direction | null;
+  swing_high: number | null;
+  swing_low: number | null;
+  last: number | null;
+  marks: (SmcMark & { unused: boolean })[];
+  forming: SmcMark[];
+}
+
 export interface MatchImport {
   compared: number;
   agreed: number;
@@ -422,6 +444,7 @@ export const market = {
   replay: (day: string) => request<Replay>("GET", `/signal/replay?day=${day}`),
   addEvent: (event: MarketEvent) => request<void>("POST", "/events", event),
   deleteEvent: (id: string) => request<void>("DELETE", `/events/${id}`),
+  smc: (minutes: string) => request<Smc>("GET", `/smc?minutes=${minutes}`),
   options: (expiry?: string) => request<OptionChain>("GET", `/options${expiry ? `?expiry=${expiry}` : ""}`),
   nifty: () => request<Nifty>("GET", "/nifty"),
   saveCheck: (time: string, agrees: boolean) => request<ChartMatch>("POST", "/nifty/checks", { time, agrees }),

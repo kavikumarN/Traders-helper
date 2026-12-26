@@ -1,6 +1,6 @@
 import type { Quote } from "./api";
 
-export type Tab = "dashboard" | "nifty" | "stocks" | "options" | "log" | "exits" | "settings";
+export type Tab = "dashboard" | "nifty" | "stocks" | "options" | "smc" | "log" | "exits" | "settings";
 export type Command = { tab: Tab } | { stock: string } | { newTrade: true };
 
 export const TABS: { tab: Tab; label: string; word: string }[] = [
@@ -8,6 +8,7 @@ export const TABS: { tab: Tab; label: string; word: string }[] = [
   { tab: "nifty", label: "Nifty", word: "NIFTY" },
   { tab: "stocks", label: "Stocks", word: "STOCKS" },
   { tab: "options", label: "Options", word: "OPTIONS" },
+  { tab: "smc", label: "SMC", word: "SMC" },
   { tab: "log", label: "Trade log", word: "LOG" },
   { tab: "exits", label: "Auto exits", word: "EXITS" },
   { tab: "settings", label: "Settings", word: "SET" },

@@ -7,6 +7,7 @@ import { Dashboard } from "./Dashboard";
 import { NiftyPage } from "./NiftyPage";
 import { OptionsPage } from "./OptionsPage";
 import { SettingsPage } from "./SettingsPage";
+import { SmcPage } from "./SmcPage";
 import { Stocks } from "./Stocks";
 import "./styles.css";
 import { TradeForm } from "./TradeForm";
@@ -84,6 +85,8 @@ function App() {
           <Stocks quotes={quotes} error={error} symbol={symbol} onSelect={setSymbol} />
         ) : tab === "options" ? (
           <OptionsPage />
+        ) : tab === "smc" ? (
+          <SmcPage />
         ) : tab === "log" ? (
           <TradeLog {...pages} />
         ) : tab === "exits" ? (
