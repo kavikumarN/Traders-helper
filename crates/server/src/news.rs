@@ -106,7 +106,7 @@ impl NewsFeed {
                 tracing::warn!(stock = stock.symbol, error, attempt, "news request failed");
                 match state.cache.get(stock.symbol) {
                     Some((_, old)) => Ok(News { stale: true, ..old.clone() }),
-                    None => Err(AppError::Upstream("The news service didn't answer. Try again in a minute.")),
+                    None => Err(AppError::Upstream("The news service didn't answer. Try again in a minute.".into())),
                 }
             }
         }

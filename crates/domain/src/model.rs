@@ -1,6 +1,8 @@
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
+use crate::TICK;
+
 pub type Paise = i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,12 +103,16 @@ impl Trade {
         self.input.exit_at.is_none()
     }
 
+    /// Profit or loss before charges, or `None` while open.
+    pub fn gross(&self) -> Option<Paise> {
+        Some((self.input.exit_premium? - self.input.entry_premium) * self.input.quantity())
+    }
+
     /// Profit or loss after charges, or `None` while open.
-    /// Uses the charges allowance until the real charges are entered.
+    /// Uses an estimate until the real charges are entered.
     pub fn net(&self, settings: &Settings) -> Option<Paise> {
-        let exit = self.input.exit_premium?;
-        let gross = (exit - self.input.entry_premium) * self.input.quantity();
-        Some(gross - self.input.charges.unwrap_or(settings.charges_allowance))
+        let (entry, exit, quantity) = (self.input.entry_premium, self.input.exit_premium?, self.input.quantity());
+        Some(self.gross()? - self.input.charges.unwrap_or_else(|| settings.charges(quantity, entry, exit)))
     }
 
     pub fn result_r(&self, settings: &Settings) -> Option<f64> {
@@ -134,7 +140,7 @@ pub struct Settings {
     pub max_risk: Paise,
     /// Whether the risk limit has to cover charges as well as the premium loss.
     pub risk_includes_charges: bool,
-    /// Estimated round-trip charges, used until the real figure is known.
+    /// The least that a round trip is assumed to cost. Dearer or larger trades cost more: see `charges`.
     pub charges_allowance: Paise,
     pub max_buys_per_day: i64,
     pub day_profit_limit: Paise,
@@ -151,6 +157,27 @@ pub struct Settings {
     pub tuesday_current_week: bool,
 }
 
+/// Charges for buying and then selling NIFTY options at Alice Blue: Rs 20 for each order, exchange and
+/// SEBI fees with GST, stamp duty on the buy, and securities transaction tax on the sale at the rate
+/// in force since 1 April 2026.
+pub fn estimated_charges(quantity: i64, buy: Paise, sell: Paise) -> Paise {
+    let (bought, sold) = ((buy * quantity) as f64, (sell * quantity) as f64);
+    let taxed = 40_00.0 + (0.000_350_3 + 0.000_001) * (bought + sold);
+    (taxed * 1.18 + 0.000_03 * bought + 0.0015 * sold).ceil() as Paise
+}
+
+impl Settings {
+    pub fn charges(&self, quantity: i64, buy: Paise, sell: Paise) -> Paise {
+        estimated_charges(quantity, buy, sell).max(self.charges_allowance)
+    }
+
+    /// How far above the entry a sale has to be to cover all charges, rounded up to a 5-paise tick.
+    pub fn breakeven_charges(&self, quantity: i64, entry: Paise) -> Paise {
+        let each = (self.charges(quantity, entry, entry) + quantity - 1) / quantity;
+        (each + TICK - 1) / TICK * TICK
+    }
+}
+
 /// Starting values for a new data file. The capital and trial start are placeholders:
 /// the app asks the trader to set their own.
 impl Default for Settings {
@@ -163,7 +190,7 @@ impl Default for Settings {
             max_lots: 1,
             max_risk: 1_000_00,
             risk_includes_charges: true,
-            charges_allowance: 70_00,
+            charges_allowance: 90_00,
             max_buys_per_day: 2,
             day_profit_limit: 2_000_00,
             day_loss_limit: 2_000_00,

@@ -1,9 +1,17 @@
 //! Local web server for one trader. It has no login, so it only accepts requests that come
 //! from this computer's own browser: see `local_only`.
 
+mod alice;
 mod error;
+mod exits;
+mod feed;
 mod market;
 mod news;
+mod nifty;
+mod options;
+mod review;
+mod signal;
+mod smc;
 mod store;
 
 use std::{
@@ -18,14 +26,14 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
 };
 use chrono::{FixedOffset, NaiveDateTime, Utc};
 use domain::{
-    Account, Break, CashFlow, DayStatus, FieldError, Moneyness, Paise, Settings, StopSize, Trade, TradeInput,
-    TrialSummary, account_at, day_status, in_entry_window, largest_stop, planned_risk, rule_breaks, trial_summary,
-    validate_settings, validate_trade,
+    Account, Break, CashFlow, Comparison, DayStatus, FieldError, Moneyness, Paise, Settings, StopSize, Trade,
+    TradeInput, TrailInput, TrailRules, TrialSummary, account_at, compare, day_status, in_entry_window, largest_stop,
+    planned_risk, rule_breaks, trial_summary, validate_settings, validate_trade, validate_trail,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::{
@@ -33,7 +41,10 @@ use tower_http::{
     trace::TraceLayer,
 };
 
+pub use alice::{AliceBlue, Endpoints};
 pub use error::AppError;
+pub use exits::{guard, round};
+pub use feed::{collect, tick};
 pub use news::{GDELT, GDELT_GAP, NewsFeed};
 pub use store::Store;
 
@@ -43,6 +54,9 @@ const MAX_SCREENSHOT: usize = 8 * 1024 * 1024;
 pub struct App {
     store: Arc<Mutex<Store>>,
     news: NewsFeed,
+    alice: AliceBlue,
+    feed: feed::Feed,
+    exits: exits::Exits,
     clock: fn() -> NaiveDateTime,
 }
 
@@ -53,8 +67,8 @@ pub fn ist_now() -> NaiveDateTime {
 }
 
 impl App {
-    pub fn new(store: Store, news: NewsFeed, clock: fn() -> NaiveDateTime) -> Self {
-        Self { store: Arc::new(Mutex::new(store)), news, clock }
+    pub fn new(store: Store, news: NewsFeed, alice: AliceBlue, clock: fn() -> NaiveDateTime) -> Self {
+        Self { store: Arc::new(Mutex::new(store)), news, alice, feed: feed::Feed::default(), exits: exits::Exits::default(), clock }
     }
 
     /// Runs database work off the async threads.
@@ -86,6 +100,24 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/settings", get(get_settings).put(put_settings))
         .route("/cash-flows", get(list_cash_flows).post(create_cash_flow))
         .route("/cash-flows/{id}", delete(delete_cash_flow))
+        .route("/trail", post(simulate_trail))
+        .route("/alice-blue", get(alice_status).put(save_alice).delete(forget_alice))
+        .route("/alice-blue/login", get(alice_login))
+        .route("/alice-blue/callback", get(alice_callback))
+        .route("/signal", get(signal::view))
+        .route("/signal/levels", put(signal::save_levels))
+        .route("/signal/replay", get(signal::replay))
+        .route("/events", post(signal::add_event))
+        .route("/events/{id}", delete(signal::delete_event))
+        .route("/options", get(options::view))
+        .route("/smc", get(smc::view))
+        .route("/review", get(review::view))
+        .route("/review/{rule}", put(review::decide))
+        .route("/exits", get(exits::view))
+        .route("/exits/switches", put(exits::save_switches))
+        .route("/nifty", get(nifty::view))
+        .route("/nifty/checks", post(nifty::save_check).delete(nifty::clear_checks))
+        .route("/nifty/import", post(nifty::import))
         .route("/stocks", get(list_stocks))
         .route("/stocks/{symbol}/chart", get(stock_chart))
         .route("/stocks/{symbol}/news", get(stock_news))
@@ -115,6 +147,13 @@ fn is_local(authority: &str) -> bool {
 async fn local_only(request: Request, next: Next) -> Response {
     if !came_from_this_computer(request.headers()) {
         tracing::warn!("refused a request that did not come from this app");
+        return AppError::Forbidden.into_response();
+    }
+    // Another site can also open a link here. Only Alice Blue may do that to the API, to finish a login.
+    let path = request.uri().path();
+    let cross_site = request.headers().get("sec-fetch-site").is_some_and(|v| v != "same-origin" && v != "none");
+    if cross_site && path.starts_with("/api/") && path != "/api/alice-blue/callback" {
+        tracing::warn!("refused a request from another site");
         return AppError::Forbidden.into_response();
     }
     let mut response = next.run(request).await;
@@ -397,8 +436,71 @@ async fn delete_cash_flow(State(app): State<App>, Path(id): Path<String>) -> Res
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_stocks(State(app): State<App>) -> Json<market::Quotes> {
-    Json(market::quotes((app.clock)()))
+#[derive(Serialize)]
+struct AliceView {
+    #[serde(flatten)]
+    status: alice::Status,
+    feed: feed::Health,
+}
+
+async fn alice_status(State(app): State<App>) -> Result<Json<AliceView>, AppError> {
+    Ok(Json(AliceView { status: app.alice.status((app.clock)().date()), feed: feed::health(&app).await? }))
+}
+
+#[derive(Deserialize)]
+struct AliceApp {
+    app_code: String,
+    api_secret: String,
+}
+
+async fn save_alice(State(app): State<App>, Json(input): Json<AliceApp>) -> Result<StatusCode, AppError> {
+    let (code, secret) = (input.app_code.trim(), input.api_secret.trim());
+    let usable = |text: &str| (1..=300).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic());
+    let mut errors = Vec::new();
+    if !usable(code) {
+        errors.push(FieldError { field: "app_code", message: "Paste the app code from Alice Blue, with no spaces." });
+    }
+    if !usable(secret) {
+        errors.push(FieldError { field: "api_secret", message: "Paste the API secret from Alice Blue, with no spaces." });
+    }
+    valid(errors)?;
+    app.alice.save_app(code, secret)?;
+    tracing::info!("Alice Blue app saved");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_alice(State(app): State<App>) -> Result<StatusCode, AppError> {
+    app.alice.forget()?;
+    tracing::info!("Alice Blue app removed");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn alice_login(State(app): State<App>) -> Result<Redirect, AppError> {
+    Ok(Redirect::to(&app.alice.login_page()?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AliceReply {
+    #[serde(default)]
+    user_id: String,
+    #[serde(default)]
+    auth_code: String,
+}
+
+/// Alice Blue sends the browser here after a login. Moving on at once keeps the code out of the
+/// address bar, and Settings then shows whether it worked.
+async fn alice_callback(State(app): State<App>, Query(reply): Query<AliceReply>) -> Redirect {
+    app.alice.finish_login(&reply.user_id, &reply.auth_code, (app.clock)().date()).await;
+    if app.alice.is_connected((app.clock)().date()) {
+        // Starts the first download now instead of at the next minute.
+        tokio::spawn(async move { feed::tick(&app).await });
+    }
+    Redirect::to("/?screen=settings")
+}
+
+async fn list_stocks(State(app): State<App>) -> Result<Json<market::Quotes>, AppError> {
+    Ok(Json(market::quotes(&app).await?))
 }
 
 #[derive(Deserialize)]
@@ -412,10 +514,38 @@ async fn stock_chart(
     Query(query): Query<ChartQuery>,
 ) -> Result<Json<market::Chart>, AppError> {
     let stock = market::find(&symbol).ok_or(AppError::NotFound)?;
-    Ok(Json(market::chart(stock, query.interval, (app.clock)())))
+    Ok(Json(market::chart(&app, stock, query.interval).await?))
 }
 
 async fn stock_news(State(app): State<App>, Path(symbol): Path<String>) -> Result<Json<news::News>, AppError> {
     let stock = market::find(&symbol).ok_or(AppError::NotFound)?;
     Ok(Json(app.news.for_stock(stock).await?))
+}
+
+#[derive(Serialize)]
+struct TrailResult {
+    #[serde(flatten)]
+    comparison: Comparison,
+    quantity: i64,
+    quick_net: Paise,
+    fixed_net: Paise,
+    trailing_net: Paise,
+    both_net: Paise,
+}
+
+/// A what-if on candles the trader typed in, for one lot. It saves nothing and touches no order.
+async fn simulate_trail(State(app): State<App>, Json(input): Json<TrailInput>) -> Result<Json<TrailResult>, AppError> {
+    valid(validate_trail(&input))?;
+    let (settings, _) = app.with(Store::settings).await?;
+    let quantity = settings.lot_size;
+    let comparison = compare(&input, settings.breakeven_charges(quantity, input.entry), TrailRules::default());
+    let net = |exit: Paise| (exit - input.entry) * quantity - settings.charges(quantity, input.entry, exit);
+    Ok(Json(TrailResult {
+        quantity,
+        quick_net: net(comparison.quick.exit),
+        fixed_net: net(comparison.fixed.exit),
+        trailing_net: net(comparison.trailing.exit),
+        both_net: net(comparison.both.exit),
+        comparison,
+    }))
 }

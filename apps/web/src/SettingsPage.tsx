@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { AliceBluePanel } from "./AliceBluePanel";
 import { ApiError, type Settings, type SettingsDoc, api } from "./api";
 import { date, fromPaise, istNow, signedRupees, toPaise } from "./format";
 import { Field, Problem, messageOf, tone, useLoad } from "./ui";
@@ -9,7 +10,7 @@ const GROUPS: [string, [keyof Settings, string, Kind, string?][]][] = [
   ["Risk per trade", [
     ["max_risk", "Most you can lose on a trade (₹)", "money", "This is 1R"],
     ["risk_includes_charges", "The limit includes charges", "yes"],
-    ["charges_allowance", "Estimated charges per trade (₹)", "money", "An estimate. Correct it from a contract note."],
+    ["charges_allowance", "Lowest charges per trade (₹)", "money", "The app assumes more for dearer or larger trades"],
     ["max_lots", "Most lots per trade", "number"],
     ["lot_size", "Nifty lot size", "number", "Check this with Alice Blue"],
   ]],
@@ -43,6 +44,8 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
+      <AliceBluePanel />
+      <h2 className="part">Your trading rules</h2>
       <p className="muted">Keep these fixed during the trial. Changing a limit partway makes the results hard to compare.</p>
       {data ? <Rules doc={data} /> : <Problem>{error}</Problem>}
       <Deposits />

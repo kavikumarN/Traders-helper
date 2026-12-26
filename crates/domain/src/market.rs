@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{Duration, NaiveDateTime, Timelike};
 use serde::Serialize;
 
 use crate::Paise;
@@ -25,6 +25,21 @@ impl Candle {
             close: last.close,
             volume: parts.iter().map(|c| c.volume).sum(),
         })
+    }
+
+    /// The start of the candle that `time` falls in.
+    pub fn bucket(minutes: u32, time: NaiveDateTime) -> NaiveDateTime {
+        let past = time.hour() * 60 + time.minute();
+        time - Duration::minutes((past % minutes).into()) - Duration::seconds(time.second().into())
+    }
+
+    /// Groups candles into ones that start on every `minutes` mark, such as 9:15 and 9:20.
+    pub fn every(minutes: u32, candles: &[Self]) -> Vec<Self> {
+        let start = |c: &Self| Self::bucket(minutes, c.time);
+        candles
+            .chunk_by(|a, b| start(a) == start(b))
+            .filter_map(|part| Some(Self { time: start(part.first()?), ..Self::merge(part)? }))
+            .collect()
     }
 
     pub fn daily(candles: &[Self]) -> Vec<Self> {

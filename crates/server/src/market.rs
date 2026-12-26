@@ -1,44 +1,57 @@
-//! Stock prices and charts. Until Alice Blue is connected, every price is generated.
+//! Stock prices and charts. Until Alice Blue is set up, every price is generated.
 //! Responses carry `source`, and the web app labels anything that isn't live.
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use domain::{Candle, Paise, ema, vwap};
 use serde::{Deserialize, Serialize};
 
+use crate::{App, alice::Segment, error::AppError, feed::{BANK_INDEX, INDICES, NIFTY_INDEX}};
+
 pub struct Stock {
     pub symbol: &'static str,
     pub name: &'static str,
     /// The phrase that finds this company in news headlines.
     pub news_phrase: &'static str,
-    pub indices: &'static [&'static str],
+    /// Each index this stock is a heavyweight of, with its weight in percent.
+    pub weights: &'static [(&'static str, f64)],
 }
 
-const NIFTY: &str = "NIFTY";
-const BANK: &str = "BANKNIFTY";
+impl Stock {
+    pub fn is_in(&self, index: &str) -> bool {
+        self.weights.iter().any(|(name, _)| *name == index)
+    }
+}
+
+pub const NIFTY: &str = "NIFTY";
+pub const BANK: &str = "BANKNIFTY";
+const INDEX_NAMES: [(&str, &str); 2] = [(NIFTY, NIFTY_INDEX), (BANK, BANK_INDEX)];
 
 macro_rules! stocks {
-    ($($symbol:literal, $name:literal, $phrase:literal, [$($index:ident),+];)+) => {
-        &[$(Stock { symbol: $symbol, name: $name, news_phrase: $phrase, indices: &[$($index),+] }),+]
+    ($($symbol:literal, $name:literal, $phrase:literal, [$($index:ident $weight:literal),+];)+) => {
+        &[$(Stock { symbol: $symbol, name: $name, news_phrase: $phrase, weights: &[$(($index, $weight)),+] }),+]
     };
 }
 
-/// The ten largest stocks of each index, from the NSE factsheets dated 30 November 2026.
+/// The date of the NSE factsheets that the weights below come from. NSE prints new ones monthly.
+pub const WEIGHTS_FROM: &str = "2026-11-30";
+
+/// The ten largest stocks of each index.
 pub const STOCKS: &[Stock] = stocks![
-    "HDFCBANK", "HDFC Bank", "HDFC Bank", [NIFTY, BANK];
-    "ICICIBANK", "ICICI Bank", "ICICI Bank", [NIFTY, BANK];
-    "RELIANCE", "Reliance Industries", "Reliance Industries", [NIFTY];
-    "BHARTIARTL", "Bharti Airtel", "Bharti Airtel", [NIFTY];
-    "LT", "Larsen & Toubro", "Larsen Toubro", [NIFTY];
-    "SBIN", "State Bank of India", "State Bank of India", [NIFTY, BANK];
-    "INFY", "Infosys", "Infosys", [NIFTY];
-    "AXISBANK", "Axis Bank", "Axis Bank", [NIFTY, BANK];
-    "KOTAKBANK", "Kotak Mahindra Bank", "Kotak Mahindra Bank", [NIFTY, BANK];
-    "M&M", "Mahindra & Mahindra", "Mahindra", [NIFTY];
-    "FEDERALBNK", "Federal Bank", "Federal Bank", [BANK];
-    "INDUSINDBK", "IndusInd Bank", "IndusInd Bank", [BANK];
-    "IDFCFIRSTB", "IDFC First Bank", "IDFC First Bank", [BANK];
-    "AUBANK", "AU Small Finance Bank", "AU Small Finance Bank", [BANK];
-    "BANKBARODA", "Bank of Baroda", "Bank of Baroda", [BANK];
+    "HDFCBANK", "HDFC Bank", "HDFC Bank", [NIFTY 11.09, BANK 19.36];
+    "ICICIBANK", "ICICI Bank", "ICICI Bank", [NIFTY 9.99, BANK 15.25];
+    "RELIANCE", "Reliance Industries", "Reliance Industries", [NIFTY 7.65];
+    "BHARTIARTL", "Bharti Airtel", "Bharti Airtel", [NIFTY 5.40];
+    "LT", "Larsen & Toubro", "Larsen Toubro", [NIFTY 4.07];
+    "SBIN", "State Bank of India", "State Bank of India", [NIFTY 3.98, BANK 10.16];
+    "INFY", "Infosys", "Infosys", [NIFTY 3.46];
+    "AXISBANK", "Axis Bank", "Axis Bank", [NIFTY 3.31, BANK 9.62];
+    "KOTAKBANK", "Kotak Mahindra Bank", "Kotak Mahindra Bank", [NIFTY 3.12, BANK 10.55];
+    "M&M", "Mahindra & Mahindra", "Mahindra", [NIFTY 2.59];
+    "FEDERALBNK", "Federal Bank", "Federal Bank", [BANK 6.58];
+    "INDUSINDBK", "IndusInd Bank", "IndusInd Bank", [BANK 4.42];
+    "IDFCFIRSTB", "IDFC First Bank", "IDFC First Bank", [BANK 4.18];
+    "AUBANK", "AU Small Finance Bank", "AU Small Finance Bank", [BANK 4.14];
+    "BANKBARODA", "Bank of Baroda", "Bank of Baroda", [BANK 3.72];
 ];
 
 pub fn find(symbol: &str) -> Option<&'static Stock> {
@@ -49,6 +62,7 @@ pub fn find(symbol: &str) -> Option<&'static Stock> {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Sample,
+    Live,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -63,7 +77,7 @@ pub enum Interval {
 pub struct Quote {
     symbol: &'static str,
     name: &'static str,
-    indices: &'static [&'static str],
+    parts: Vec<Part>,
     time: NaiveDateTime,
     last: Paise,
     previous_close: Paise,
@@ -72,13 +86,32 @@ pub struct Quote {
     low: Paise,
     volume: i64,
     vwap: Option<f64>,
-    year_high: Paise,
-    year_low: Paise,
+    /// Missing until the past year has loaded.
+    year_high: Option<Paise>,
+    year_low: Option<Paise>,
+}
+
+/// How much one stock has moved an index today.
+#[derive(Serialize)]
+struct Part {
+    index: &'static str,
+    weight: f64,
+    /// Index points in paise. Missing when the index price is.
+    points: Option<f64>,
+}
+
+#[derive(Clone, Serialize)]
+struct IndexQuote {
+    index: &'static str,
+    last: Paise,
+    previous_close: Paise,
 }
 
 #[derive(Serialize)]
 pub struct Quotes {
     source: Source,
+    weights_from: &'static str,
+    indices: Vec<IndexQuote>,
     quotes: Vec<Quote>,
 }
 
@@ -90,25 +123,57 @@ pub struct Chart {
     ema21: Vec<Option<f64>>,
     ema50: Vec<Option<f64>>,
     /// Only on intraday charts, because VWAP restarts every day.
-    vwap: Option<Vec<Option<f64>>>,
+    pub vwap: Option<Vec<Option<f64>>>,
 }
 
 const SESSIONS: usize = 250;
 const CHART_SESSIONS: usize = 5;
 const BARS_PER_SESSION: i64 = 75;
 
-pub fn quotes(now: NaiveDateTime) -> Quotes {
-    Quotes { source: Source::Sample, quotes: STOCKS.iter().filter_map(|s| quote(s, now)).collect() }
+pub async fn quotes(app: &App) -> Result<Quotes, AppError> {
+    if app.alice.is_set_up() { live_quotes(app).await } else { Ok(sample_quotes((app.clock)())) }
 }
 
-fn quote(stock: &Stock, now: NaiveDateTime) -> Option<Quote> {
+/// Weight times the stock's percent change, applied to the index's previous close. It's an estimate,
+/// because weights drift a little every day after the factsheet.
+fn parts(stock: &Stock, last: Paise, previous_close: Paise, indices: &[IndexQuote]) -> Vec<Part> {
+    let change = (last - previous_close) as f64 / previous_close as f64;
+    let part = |&(index, weight): &(&'static str, f64)| Part {
+        index,
+        weight,
+        points: indices
+            .iter()
+            .find(|i| i.index == index && previous_close > 0)
+            .map(|i| weight / 100.0 * change * i.previous_close as f64),
+    };
+    stock.weights.iter().map(part).collect()
+}
+
+fn sample_quotes(now: NaiveDateTime) -> Quotes {
+    let indices: Vec<IndexQuote> = INDEX_NAMES
+        .iter()
+        .filter_map(|(index, name)| {
+            let days = Candle::daily(&sample_candles(name, now.date()));
+            let [.., previous, today] = days.as_slice() else { return None };
+            Some(IndexQuote { index, last: today.close, previous_close: previous.close })
+        })
+        .collect();
+    Quotes {
+        source: Source::Sample,
+        weights_from: WEIGHTS_FROM,
+        quotes: STOCKS.iter().filter_map(|s| quote(s, now, &indices)).collect(),
+        indices,
+    }
+}
+
+fn quote(stock: &Stock, now: NaiveDateTime, indices: &[IndexQuote]) -> Option<Quote> {
     let candles = sample_candles(stock.symbol, now.date());
     let days = Candle::daily(&candles);
     let [.., previous, today] = days.as_slice() else { return None };
     Some(Quote {
         symbol: stock.symbol,
         name: stock.name,
-        indices: stock.indices,
+        parts: parts(stock, today.close, previous.close, indices),
         time: candles.last()?.time + Duration::minutes(5),
         last: today.close,
         previous_close: previous.close,
@@ -117,24 +182,97 @@ fn quote(stock: &Stock, now: NaiveDateTime) -> Option<Quote> {
         low: today.low,
         volume: today.volume,
         vwap: vwap(&candles[candles.len() - BARS_PER_SESSION as usize..]).last().copied().flatten(),
-        year_high: days.iter().map(|d| d.high).max()?,
-        year_low: days.iter().map(|d| d.low).min()?,
+        year_high: days.iter().map(|d| d.high).max(),
+        year_low: days.iter().map(|d| d.low).min(),
     })
 }
 
-pub fn chart(stock: &Stock, interval: Interval, now: NaiveDateTime) -> Chart {
-    let all = sample_candles(stock.symbol, now.date());
+async fn live_quotes(app: &App) -> Result<Quotes, AppError> {
+    let now = (app.clock)();
+    if !app.alice.is_connected(now.date()) {
+        return Err(AppError::LoginNeeded);
+    }
+    let tokens: Vec<(&Stock, String)> = STOCKS.iter().filter_map(|s| Some((s, app.feed.token(s.symbol)?))).collect();
+    if tokens.is_empty() {
+        return Err(AppError::Upstream("Loading Alice Blue's list of shares. This takes a few seconds.".into()));
+    }
+    let mut wanted: Vec<(Segment, &str)> = tokens.iter().map(|(_, token)| (Segment::Stock, token.as_str())).collect();
+    wanted.extend(INDICES.map(|(_, token)| (Segment::Index, token)));
+    let mut prices = app.alice.quotes(&wanted, now.date()).await?;
+    let indices: Vec<IndexQuote> = INDEX_NAMES
+        .iter()
+        .zip(INDICES)
+        .filter_map(|((index, _), (_, token))| {
+            let q = prices.remove(token)?;
+            (q.previous_close > 0).then_some(IndexQuote { index, last: q.last, previous_close: q.previous_close })
+        })
+        .collect();
+    // Alice Blue sends the time without a date. Outside market hours it belongs to the last session.
+    let day = app.feed.last_candle(NIFTY_INDEX).map_or(now.date(), |at| at.date());
+    let quotes = tokens
+        .into_iter()
+        .filter_map(|(stock, token)| {
+            let q = prices.remove(&token)?;
+            let time = NaiveTime::parse_from_str(&q.time, "%H:%M").unwrap_or(now.time());
+            let year = app.feed.daily(stock.symbol);
+            Some(Quote {
+                symbol: stock.symbol,
+                name: stock.name,
+                parts: parts(stock, q.last, q.previous_close, &indices),
+                time: day.and_time(time),
+                last: q.last,
+                previous_close: q.previous_close,
+                open: q.open,
+                high: q.high,
+                low: q.low,
+                volume: q.volume,
+                vwap: q.average,
+                year_high: year.iter().map(|d| d.high.max(q.high)).max(),
+                year_low: year.iter().map(|d| d.low.min(q.low)).min(),
+            })
+        })
+        .collect();
+    Ok(Quotes { source: Source::Live, weights_from: WEIGHTS_FROM, indices, quotes })
+}
+
+pub async fn chart(app: &App, stock: &'static Stock, interval: Interval) -> Result<Chart, AppError> {
+    let now = (app.clock)();
+    if !app.alice.is_set_up() {
+        let all = sample_candles(stock.symbol, now.date());
+        let candles = match interval {
+            Interval::Day => Candle::daily(&all),
+            Interval::FiveMinutes => all[all.len() - CHART_SESSIONS * BARS_PER_SESSION as usize..].to_vec(),
+        };
+        return Ok(Chart::new(Source::Sample, interval, candles));
+    }
     let candles = match interval {
-        Interval::Day => Candle::daily(&all),
-        Interval::FiveMinutes => all[all.len() - CHART_SESSIONS * BARS_PER_SESSION as usize..].to_vec(),
+        Interval::Day => app.feed.daily(stock.symbol),
+        Interval::FiveMinutes => {
+            // Saved candles stay readable when today's login has ended.
+            let from = now - Duration::days(9);
+            Candle::every(5, &app.with(move |s| s.minutes(stock.symbol, from, now)).await?)
+        }
     };
-    Chart {
-        source: Source::Sample,
-        ema9: ema(&candles, 9),
-        ema21: ema(&candles, 21),
-        ema50: ema(&candles, 50),
-        vwap: (interval == Interval::FiveMinutes).then(|| vwap(&candles)),
-        candles,
+    if candles.is_empty() {
+        return Err(if app.alice.is_connected(now.date()) {
+            AppError::Upstream("This chart is still loading from Alice Blue. The first download takes about a minute.".into())
+        } else {
+            AppError::LoginNeeded
+        });
+    }
+    Ok(Chart::new(Source::Live, interval, candles))
+}
+
+impl Chart {
+    pub fn new(source: Source, interval: Interval, candles: Vec<Candle>) -> Self {
+        Self {
+            source,
+            ema9: ema(&candles, 9),
+            ema21: ema(&candles, 21),
+            ema50: ema(&candles, 50),
+            vwap: (interval == Interval::FiveMinutes).then(|| vwap(&candles)),
+            candles,
+        }
     }
 }
 
@@ -157,7 +295,7 @@ impl Random {
 }
 
 /// Made-up 5-minute candles. Every stock starts at 1,000, so none can be taken for a real price.
-fn sample_candles(symbol: &str, today: NaiveDate) -> Vec<Candle> {
+pub fn sample_candles(symbol: &str, today: NaiveDate) -> Vec<Candle> {
     let mut days: Vec<NaiveDate> = (1..)
         .map(|back| today - Duration::days(back))
         .filter(|d| !matches!(d.weekday(), Weekday::Sat | Weekday::Sun))

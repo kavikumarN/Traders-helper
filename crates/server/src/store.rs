@@ -1,12 +1,26 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
-use domain::{CashFlow, Paise, Settings, Trade, TradeInput};
+use chrono::{NaiveDate, NaiveDateTime};
+use domain::{Candle, CashFlow, Levels, Paise, Settings, Trade, TradeInput};
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::error::AppError;
+use crate::{
+    error::AppError,
+    exits::{ExitState, LogLine, Switches},
+    review::Decision,
+    signal::Event,
+};
 
-const SCHEMA_VERSION: i64 = 1;
+/// One script per version. A released script never changes; add a new one instead.
+const SCHEMA: &[&str] = &[
+    include_str!("schema/1.sql"),
+    include_str!("schema/2.sql"),
+    include_str!("schema/3.sql"),
+    include_str!("schema/4.sql"),
+    include_str!("schema/5.sql"),
+    include_str!("schema/6.sql"),
+];
 
 pub struct Store {
     conn: Connection,
@@ -84,21 +98,21 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let tx = conn.transaction()?;
-        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match version {
-            0 => {
-                tx.execute_batch(include_str!("schema.sql"))?;
-                let body = serde_json::to_string(&Settings::default()).map_err(|e| AppError::Internal(e.to_string()))?;
-                tx.execute("INSERT INTO settings (id, body, version) VALUES (1, ?1, 1)", [body])?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            }
-            SCHEMA_VERSION => {}
-            newer => {
-                return Err(AppError::Internal(format!(
-                    "the data file is version {newer}, but this app supports version {SCHEMA_VERSION}"
-                )));
-            }
+        let version: usize = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let Some(missing) = SCHEMA.get(version..) else {
+            return Err(AppError::Internal(format!(
+                "the data file is version {version}, but this app supports version {}",
+                SCHEMA.len()
+            )));
+        };
+        for script in missing {
+            tx.execute_batch(script)?;
         }
+        if version == 0 {
+            let body = serde_json::to_string(&Settings::default()).map_err(|e| AppError::Internal(e.to_string()))?;
+            tx.execute("INSERT INTO settings (id, body, version) VALUES (1, ?1, 1)", [body])?;
+        }
+        tx.pragma_update(None, "user_version", SCHEMA.len())?;
         tx.commit()?;
         Ok(Self { conn })
     }
@@ -242,6 +256,220 @@ impl Store {
             .query_row("SELECT mime, bytes FROM screenshots WHERE trade_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
             .ok_or(AppError::NotFound)
+    }
+
+    /// Saves closed candles. Fetching a minute again replaces it, so a gap can be filled at any time.
+    pub fn save_minutes(&self, symbol: &str, candles: &[Candle]) -> Db<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut insert = tx.prepare_cached("INSERT OR REPLACE INTO minutes VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+            for c in candles {
+                insert.execute(params![text(&c.time), symbol, c.open, c.high, c.low, c.close, c.volume])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn last_minutes(&self) -> Db<HashMap<String, NaiveDateTime>> {
+        let mut statement = self.conn.prepare("SELECT symbol, MAX(time) AS time FROM minutes GROUP BY symbol")?;
+        let last = statement.query_map([], |r| Ok((r.get(0)?, parse(r, "time")?)))?.collect::<Result<_, _>>()?;
+        Ok(last)
+    }
+
+    /// Candles from `from` up to but not including `to`, oldest first.
+    pub fn minutes(&self, symbol: &str, from: NaiveDateTime, to: NaiveDateTime) -> Db<Vec<Candle>> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT * FROM minutes WHERE time >= ?1 AND time < ?2 AND symbol = ?3 ORDER BY time")?;
+        let candles = statement
+            .query_map(params![text(&from), text(&to), symbol], |r| {
+                Ok(Candle {
+                    time: parse(r, "time")?,
+                    open: r.get("open")?,
+                    high: r.get("high")?,
+                    low: r.get("low")?,
+                    close: r.get("close")?,
+                    volume: r.get("volume")?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(candles)
+    }
+
+    /// The added-up volume of `symbols` in each minute, and how many of them traded.
+    pub fn volumes(
+        &self,
+        symbols: &[&str],
+        from: NaiveDateTime,
+        to: NaiveDateTime,
+    ) -> Db<Vec<(NaiveDateTime, i64, i64)>> {
+        let symbols = serde_json::to_string(symbols).map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut statement = self.conn.prepare_cached(
+            "SELECT time, SUM(volume) AS volume, COUNT(*) AS stocks FROM minutes
+             WHERE time >= ?1 AND time < ?2 AND symbol IN (SELECT value FROM json_each(?3))
+             GROUP BY time ORDER BY time",
+        )?;
+        let rows = statement
+            .query_map(params![text(&from), text(&to), symbols], |r| {
+                Ok((parse(r, "time")?, r.get("volume")?, r.get("stocks")?))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn chart_checks(&self) -> Db<Vec<(NaiveDateTime, bool)>> {
+        let mut statement = self.conn.prepare("SELECT time, agrees FROM chart_checks ORDER BY time")?;
+        let checks = statement.query_map([], |r| Ok((parse(r, "time")?, r.get("agrees")?)))?.collect::<Result<_, _>>()?;
+        Ok(checks)
+    }
+
+    pub fn save_chart_checks(&self, checks: &[(NaiveDateTime, bool)]) -> Db<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (time, agrees) in checks {
+            tx.execute("INSERT OR REPLACE INTO chart_checks VALUES (?1, ?2)", params![text(time), agrees])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn clear_chart_checks(&self) -> Db<()> {
+        self.conn.execute("DELETE FROM chart_checks", [])?;
+        Ok(())
+    }
+
+    pub fn levels(&self, day: NaiveDate) -> Db<Levels> {
+        let levels = self
+            .conn
+            .query_row("SELECT resistance, support FROM day_levels WHERE day = ?1", [text(&day)], |r| {
+                Ok(Levels { resistance: r.get(0)?, support: r.get(1)? })
+            })
+            .optional()?;
+        Ok(levels.unwrap_or_default())
+    }
+
+    pub fn save_levels(&self, day: NaiveDate, levels: Levels) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO day_levels VALUES (?1, ?2, ?3)",
+            params![text(&day), levels.resistance, levels.support],
+        )?;
+        Ok(())
+    }
+
+    /// Events from `day` on, soonest first.
+    pub fn events(&self, day: NaiveDate) -> Db<Vec<Event>> {
+        let mut statement = self.conn.prepare("SELECT id, at, name FROM events WHERE at >= ?1 ORDER BY at, id")?;
+        let events = statement
+            .query_map([text(&day)], |r| Ok(Event { id: r.get("id")?, at: parse(r, "at")?, name: r.get("name")? }))?
+            .collect::<Result<_, _>>()?;
+        Ok(events)
+    }
+
+    pub fn insert_event(&self, event: &Event) -> Db<()> {
+        self.conn.execute(
+            "INSERT INTO events (id, at, name) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO NOTHING",
+            params![event.id, text(&event.at), event.name],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_event(&self, id: &str) -> Db<()> {
+        match self.conn.execute("DELETE FROM events WHERE id = ?1", [id])? {
+            0 => Err(AppError::NotFound),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn decisions(&self) -> Db<Vec<Decision>> {
+        let mut statement = self.conn.prepare("SELECT rule, decision, note, at FROM rule_decisions ORDER BY rule")?;
+        let decisions = statement
+            .query_map([], |r| {
+                Ok(Decision { rule: r.get("rule")?, decision: parse(r, "decision")?, note: r.get("note")?, at: parse(r, "at")? })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(decisions)
+    }
+
+    pub fn save_decision(&self, d: &Decision) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO rule_decisions (rule, decision, note, at) VALUES (?1, ?2, ?3, ?4)",
+            params![d.rule, text(&d.decision), d.note, text(&d.at)],
+        )?;
+        Ok(())
+    }
+
+    pub fn switches(&self) -> Db<Switches> {
+        Ok(self.conn.query_row("SELECT target, trailing FROM exit_switches", [], |r| {
+            Ok(Switches { target: r.get(0)?, trailing: r.get(1)? })
+        })?)
+    }
+
+    pub fn save_switches(&self, s: Switches) -> Db<()> {
+        self.conn.execute("UPDATE exit_switches SET target = ?1, trailing = ?2", params![s.target, s.trailing])?;
+        Ok(())
+    }
+
+    pub fn exit_state(&self, trade_id: &str) -> Db<Option<ExitState>> {
+        let state = self
+            .conn
+            .query_row("SELECT * FROM exit_states WHERE trade_id = ?1", [trade_id], |r| {
+                Ok(ExitState {
+                    option: r.get("option")?,
+                    token: r.get("token")?,
+                    stop: r.get("stop")?,
+                    gap: r.get("gap")?,
+                    best_close: r.get("best_close")?,
+                    last_close: r.get("last_close")?,
+                    at_target: r.get("at_target")?,
+                    finished: r.get("finished")?,
+                })
+            })
+            .optional()?;
+        Ok(state)
+    }
+
+    pub fn save_exit_state(&self, trade_id: &str, s: &ExitState) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO exit_states
+                (trade_id, option, token, stop, gap, best_close, last_close, at_target, finished)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![trade_id, s.option, s.token, s.stop, s.gap, s.best_close, s.last_close, s.at_target, s.finished],
+        )?;
+        Ok(())
+    }
+
+    pub fn log_exit(&self, line: &LogLine) -> Db<()> {
+        self.conn.execute(
+            "INSERT INTO exit_log (trade_id, at, real, message) VALUES (?1, ?2, ?3, ?4)",
+            params![line.trade_id, text(&line.at), line.real, line.message],
+        )?;
+        Ok(())
+    }
+
+    /// The latest lines, newest first.
+    pub fn exit_log(&self) -> Db<Vec<LogLine>> {
+        let mut statement = self.conn.prepare("SELECT * FROM exit_log ORDER BY id DESC LIMIT 100")?;
+        let lines = statement
+            .query_map([], |r| {
+                Ok(LogLine { trade_id: r.get("trade_id")?, at: parse(r, "at")?, real: r.get("real")?, message: r.get("message")? })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(lines)
+    }
+
+    pub fn save_option_snapshot(&self, at: NaiveDateTime, expiry: NaiveDate, body: &str) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO option_snapshots VALUES (?1, ?2, ?3)",
+            params![text(&at), text(&expiry), body],
+        )?;
+        Ok(())
+    }
+
+    /// Minutes with a saved option chain on one day.
+    pub fn option_snapshot_count(&self, day: NaiveDate) -> Db<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(DISTINCT at) FROM option_snapshots WHERE at LIKE ?1 || '%'",
+            [text(&day)],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn cash_flows(&self) -> Db<Vec<CashFlow>> {

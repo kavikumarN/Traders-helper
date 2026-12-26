@@ -3,12 +3,15 @@ import {
   ColorType,
   HistogramSeries,
   LineSeries,
+  LineStyle,
   type UTCTimestamp,
   createChart,
+  createSeriesMarkers,
   createTextWatermark,
+  type LogicalRange,
 } from "lightweight-charts";
 import { useEffect, useRef } from "react";
-import type { Chart, Line } from "./api";
+import type { Chart, Direction, Line } from "./api";
 
 export const LINES = [
   { key: "ema9", label: "EMA 9", color: "#f2c14e" },
@@ -20,11 +23,21 @@ export const LINES = [
 const UP = "#3fb980";
 const DOWN = "#ef6b62";
 
+export interface Marks {
+  /** Arrows on candles. */
+  points: { time: string; direction: Direction; text: string }[];
+  /** Price zones, drawn from where they began to the last candle. */
+  zones: { from: string; low: number; high: number; direction: Direction }[];
+}
+
 /** The chart shows UTC, so India wall-clock times are passed as if they were UTC. */
 const stamp = (time: string) => (Date.parse(`${time}Z`) / 1000) as UTCTimestamp;
 
-export function PriceChart({ chart, intraday, label }: { chart: Chart; intraday: boolean; label: string }) {
+export function PriceChart(props: { chart: Chart; intraday: boolean; label: string; marks?: Marks }) {
+  const { chart, intraday, label, marks } = props;
   const box = useRef<HTMLDivElement>(null);
+  // Where the trader had scrolled to, so a refresh doesn't move the chart under them.
+  const seen = useRef<{ label: string; range: LogicalRange }>(undefined);
   useEffect(() => {
     if (!box.current) return;
     const view = createChart(box.current, {
@@ -72,14 +85,41 @@ export function PriceChart({ chart, intraday, label }: { chart: Chart; intraday:
           }),
         );
     }
+    if (marks) {
+      createSeriesMarkers(
+        candles,
+        marks.points.map(({ time, direction, text }) => ({
+          time: stamp(time), text, color: direction === "up" ? UP : DOWN,
+          position: direction === "up" ? "belowBar" : "aboveBar", shape: direction === "up" ? "arrowUp" : "arrowDown",
+        })),
+      );
+      const end = chart.candles.at(-1);
+      for (const zone of marks.zones) {
+        for (const edge of [zone.low, zone.high]) {
+          if (!end || end.time <= zone.from) continue;
+          view
+            .addSeries(LineSeries, {
+              color: zone.direction === "up" ? UP : DOWN, lineWidth: 1, lineStyle: LineStyle.Dotted,
+              priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+            })
+            .setData([{ time: stamp(zone.from), value: edge / 100 }, { time: stamp(end.time), value: edge / 100 }]);
+        }
+      }
+    }
     if (chart.source === "sample") {
       createTextWatermark(view.panes()[0]!, {
         lines: [{ text: "SAMPLE DATA", color: "rgba(242, 193, 78, 0.16)", fontSize: 44 }],
       });
     }
     const shown = intraday ? 150 : 120;
-    view.timeScale().setVisibleLogicalRange({ from: chart.candles.length - shown, to: chart.candles.length + 3 });
-    return () => view.remove();
-  }, [chart, intraday]);
+    const latest = { from: chart.candles.length - shown, to: chart.candles.length + 3 };
+    view.timeScale().setVisibleLogicalRange(seen.current?.label === label ? seen.current.range : latest);
+    return () => {
+      const range = view.timeScale().getVisibleLogicalRange();
+      const atEnd = range && range.to >= chart.candles.length;
+      seen.current = range && !atEnd ? { label, range } : undefined;
+      view.remove();
+    };
+  }, [chart, intraday, label, marks]);
   return <div ref={box} className="chart" role="img" aria-label={label} />;
 }

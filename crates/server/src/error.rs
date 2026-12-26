@@ -20,7 +20,10 @@ pub enum AppError {
     Forbidden,
     /// Another service failed. The message is safe to show.
     #[error("{0}")]
-    Upstream(&'static str),
+    Upstream(String),
+    /// Alice Blue is set up, but today's login is missing or has ended.
+    #[error("Log in to Alice Blue for today, under Settings.")]
+    LoginNeeded,
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("internal error: {0}")]
@@ -36,6 +39,7 @@ impl IntoResponse for AppError {
             Self::Conflict => (StatusCode::CONFLICT, "conflict"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             Self::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream"),
+            Self::LoginNeeded => (StatusCode::UNAUTHORIZED, "login_needed"),
             Self::Db(_) | Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {

@@ -1,6 +1,6 @@
 use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
 
-use server::{App, GDELT, GDELT_GAP, NewsFeed, Store, ist_now, router};
+use server::{AliceBlue, App, Endpoints, GDELT, GDELT_GAP, NewsFeed, Store, collect, guard, ist_now, router};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -17,6 +17,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(&data_dir)?;
     let store = Store::open(&data_dir.join("traders-helper.db"))?;
     let news = NewsFeed::new(&env::var("NEWS_URL").unwrap_or_else(|_| GDELT.into()), GDELT_GAP)?;
+    let mut endpoints = Endpoints::default();
+    for (name, address) in [
+        ("ALICE_BLUE_API", &mut endpoints.api),
+        ("ALICE_BLUE_LOGIN", &mut endpoints.login),
+        ("ALICE_BLUE_CONTRACTS", &mut endpoints.contracts),
+    ] {
+        if let Ok(other) = env::var(name) {
+            tracing::warn!(name, "using a stand-in for Alice Blue");
+            *address = other;
+        }
+    }
+    let alice = AliceBlue::new(endpoints, Some(data_dir.join("alice-blue.json")))?;
+    let app = App::new(store, news, alice, ist_now);
+    tokio::spawn(collect(app.clone()));
+    tokio::spawn(guard(app.clone()));
     let web_dir = web_dir.join("index.html").exists().then_some(web_dir);
     if web_dir.is_none() {
         tracing::warn!("the web app isn't built, so only the API is available");
@@ -25,7 +40,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Loopback only: the app has no login and holds private trading records.
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     tracing::info!("open http://localhost:{port}");
-    axum::serve(listener, router(App::new(store, news, ist_now), web_dir))
+    axum::serve(listener, router(app, web_dir))
         .with_graceful_shutdown(async {
             if let Err(error) = tokio::signal::ctrl_c().await {
                 tracing::error!(%error, "can't listen for Ctrl+C");

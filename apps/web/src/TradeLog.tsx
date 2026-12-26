@@ -67,8 +67,8 @@ function Row({ trade: t, onOpen }: { trade: Trade; onOpen: () => void }) {
           `Void: ${t.void_reason}`
         ) : t.breaks.length > 0 ? (
           t.breaks.map((b) => <span key={b} className="tag warn">{BREAKS[b]}</span>)
-        ) : t.rules.includes(null) && t.setup !== "opening_range" ? (
-          <span className="muted">Entry rules not noted</span>
+        ) : (t.rules.includes(null) || t.index_stop === null || t.index_target === null) && t.setup !== "opening_range" ? (
+          <span className="muted">Rules or Nifty levels not noted</span>
         ) : (
           <span className="good">All followed</span>
         )}

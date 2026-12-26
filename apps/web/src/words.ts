@@ -1,4 +1,4 @@
-import type { Block, Break, ExitReason, Setup } from "./api";
+import type { Block, Break, Buildup, ExitReason, Setup } from "./api";
 
 export const RULES = [
   "Inside the entry window",
@@ -23,6 +23,13 @@ export const EXITS: Record<ExitReason, string> = {
   manual: "Closed by choice",
 };
 
+export const BUILDUPS: Record<Buildup, string> = {
+  long_buildup: "Long buildup",
+  short_buildup: "Short buildup",
+  short_covering: "Short covering",
+  long_unwinding: "Long unwinding",
+};
+
 export const BREAKS: Record<Break, string> = {
   no_stop: "No stop set",
   too_many_lots: "Too many lots",
@@ -32,6 +39,7 @@ export const BREAKS: Record<Break, string> = {
   entry_rules_not_met: "Entry rules not all met",
   outside_window: "Outside entry hours",
   wrong_expiry: "Wrong expiry week",
+  wrong_strike: "Not ATM or 1 strike ITM",
   paper_only_setup: "Setup B taken live",
   exited_late: "Held past 15:10",
   during_paper_only: "Live during paper-only",

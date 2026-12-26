@@ -21,6 +21,12 @@ export function pointsDown(paise: number): string {
   return (Math.floor(paise / 10) / 10).toFixed(1);
 }
 
+/** The server's estimate, repeated here for the live sums while typing: see `estimated_charges` in Rust. */
+export function estimatedCharges(quantity: number, buy: number, sell: number): number {
+  const [bought, sold] = [buy * quantity, sell * quantity];
+  return Math.ceil((4000 + 0.0003513 * (bought + sold)) * 1.18 + 0.00003 * bought + 0.0015 * sold);
+}
+
 export function inR(value: number): string {
   const text = Math.abs(value).toFixed(2);
   if (Number(text) === 0) return "0.00R";

@@ -1,21 +1,38 @@
 import { type FormEvent, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type Quote, type Trade, api, market } from "./api";
+import { AutoExits } from "./AutoExits";
 import { type Command, TABS, type Tab, readCommand } from "./commands";
 import { Dashboard } from "./Dashboard";
+import { NiftyPage } from "./NiftyPage";
+import { OptionsPage } from "./OptionsPage";
+import { ReviewPage } from "./ReviewPage";
 import { SettingsPage } from "./SettingsPage";
+import { SmcPage } from "./SmcPage";
 import { Stocks } from "./Stocks";
 import "./styles.css";
 import { TradeForm } from "./TradeForm";
 import { TradeLog } from "./TradeLog";
 import { Problem, isTyping, useLoad } from "./ui";
 
+/** Alice Blue's login comes back to `/?screen=settings`. */
+function firstTab(): Tab {
+  const asked = new URLSearchParams(location.search).get("screen");
+  if (asked) history.replaceState(null, "", "/");
+  return TABS.find((t) => t.tab === asked)?.tab ?? "dashboard";
+}
+
 function App() {
-  const [tab, setTab] = useState<Tab>("dashboard");
+  const [tab, setTab] = useState<Tab>(firstTab);
   const [symbol, setSymbol] = useState("HDFCBANK");
   // null = a new trade; undefined = the form is closed.
   const [editing, setEditing] = useState<Trade | null>();
-  const { data: quotes, error } = useLoad(market.quotes);
+  // Otherwise a new screen opens as far down as the last one was scrolled.
+  useEffect(() => {
+    // In braces because newer browsers return a promise here, which React would take for a cleanup.
+    scrollTo(0, 0);
+  }, [tab, editing]);
+  const { data: quotes, error } = useLoad(market.quotes, 5_000);
 
   const run = (command: Command) => {
     if ("newTrade" in command) return setEditing(null);
@@ -63,16 +80,26 @@ function App() {
           <Editor trade={editing ?? undefined} onDone={() => setEditing(undefined)} />
         ) : tab === "dashboard" ? (
           <Dashboard {...pages} />
+        ) : tab === "nifty" ? (
+          <NiftyPage />
         ) : tab === "stocks" ? (
           <Stocks quotes={quotes} error={error} symbol={symbol} onSelect={setSymbol} />
+        ) : tab === "options" ? (
+          <OptionsPage />
+        ) : tab === "smc" ? (
+          <SmcPage />
         ) : tab === "log" ? (
           <TradeLog {...pages} />
+        ) : tab === "exits" ? (
+          <AutoExits />
+        ) : tab === "review" ? (
+          <ReviewPage />
         ) : (
           <SettingsPage />
         )}
       </main>
       <footer>
-        <kbd>/</kbd> command <kbd>1</kbd>–<kbd>4</kbd> screens <kbd>N</kbd> new trade <kbd>↑</kbd> <kbd>↓</kbd> change stock
+        <kbd>/</kbd> command <kbd>1</kbd>–<kbd>{TABS.length}</kbd> screens <kbd>N</kbd> new trade <kbd>↑</kbd> <kbd>↓</kbd> change stock
       </footer>
     </>
   );

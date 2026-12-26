@@ -162,12 +162,64 @@ fn drawdown_is_measured_from_the_peak() {
 fn largest_stop_covers_charges_and_respects_the_rule_cap() {
     let s = settings();
     let atm = largest_stop(&s, 1_000_00, 1, Moneyness::Atm).unwrap();
-    assert_eq!((atm.premium_stop, atm.index_stop, atm.capped_by_rule), (14_30, 28_60, false));
+    assert_eq!((atm.premium_stop, atm.index_stop, atm.capped_by_rule), (14_00, 28_00, false));
     let itm = largest_stop(&s, 1_000_00, 1, Moneyness::Itm1).unwrap();
-    assert_eq!((itm.index_stop, itm.capped_by_rule), (23_83, false));
+    assert_eq!((itm.index_stop, itm.capped_by_rule), (23_33, false));
     let without = Settings { risk_includes_charges: false, ..s };
     let atm = largest_stop(&without, 1_000_00, 1, Moneyness::Atm).unwrap();
     assert_eq!((atm.index_stop, atm.capped_by_rule), (30_00, true));
+}
+
+#[test]
+fn estimated_charges_follow_the_size_of_the_trade() {
+    // Worked out by hand from Alice Blue's price list, for one lot at 150 and at 250 to 278.
+    assert_eq!(estimated_charges(65, 150_00, 150_00), 70_21);
+    assert_eq!(estimated_charges(65, 250_00, 278_00), 89_02);
+    let s = settings();
+    // The setting is the least assumed, and 22 lots cost far more than one.
+    assert_eq!(s.charges(65, 150_00, 150_00), 90_00);
+    assert!(s.charges(65 * 22, 150_00, 150_00) > 500_00);
+}
+
+#[test]
+fn a_trade_with_missing_answers_does_not_count_as_clean() {
+    let mut done = closed("a", "2026-12-28 10:00", "2026-12-28 10:20", 100_00);
+    let clean = |t: &Trade| trial_summary(&settings(), std::slice::from_ref(t), &[]).clean;
+    assert_eq!(clean(&done), 1);
+    done.input.rules[3] = None;
+    assert_eq!(clean(&done), 0);
+}
+
+#[test]
+fn the_report_splits_results_and_measures_the_worst_fall() {
+    let mut trades = vec![
+        closed("a", "2026-12-28 10:00", "2026-12-28 10:20", 1_500_00),
+        closed("b", "2026-12-28 11:00", "2026-12-28 11:20", -800_00),
+        closed("c", "2026-12-29 13:40", "2026-12-29 14:00", -700_00),
+        closed("d", "2026-12-30 10:00", "2026-12-30 10:20", 400_00),
+        closed("paper", "2026-12-30 10:30", "2026-12-30 10:50", 9_000_00),
+        closed("before", "2026-12-18 10:00", "2026-12-18 10:20", 9_000_00),
+    ];
+    trades[1].input.side = Side::Pe;
+    (trades[1].input.index_stop, trades[1].input.index_target) = (Some(26_028_00), Some(25_944_00));
+    trades[2].input.moneyness = Moneyness::Other;
+    trades[3].input.rules[0] = None;
+    trades[4].input.mode = Mode::Paper;
+    let sweeps = [("a".to_owned(), true), ("b".to_owned(), false)].into();
+    let out = report(&settings(), &trades, &[], &sweeps);
+    let of = |name| {
+        let g = out.groups.iter().find(|g| g.name == name).unwrap();
+        (g.trades, g.wins, g.net)
+    };
+    assert_eq!(of(GroupName::All), (4, 2, 400_00));
+    assert_eq!((of(GroupName::Pe), of(GroupName::Afternoon)), ((1, 0, -800_00), (1, 0, -700_00)));
+    assert_eq!((of(GroupName::FollowedRules), of(GroupName::BrokeRule)), ((2, 1, 700_00), (1, 0, -700_00)));
+    assert_eq!((of(GroupName::WithSweep), of(GroupName::WithoutSweep)), ((1, 1, 1_500_00), (1, 0, -800_00)));
+    assert_eq!((of(GroupName::Paper), out.not_noted), ((1, 1, 9_000_00), 1));
+    assert_eq!(out.worst_fall, 1_500_00);
+    assert_eq!(out.broken, [Broken { rule: Break::WrongStrike, trades: 1, net: -700_00 }]);
+    let all = &out.groups[0];
+    assert_eq!((all.average_win, all.average_loss), (Some(950_00), Some(-750_00)));
 }
 
 fn breaks_of(change: impl Fn(&mut Trade)) -> Vec<Break> {
@@ -181,6 +233,7 @@ fn each_broken_rule_is_reported() {
     use Break::*;
     assert_eq!(breaks_of(|t| t.input.stop_premium = None), vec![NoStop]);
     assert_eq!(breaks_of(|t| t.input.stop_premium = Some(135_00)), vec![RiskTooHigh]);
+    assert_eq!(breaks_of(|t| t.input.moneyness = Moneyness::Other), vec![WrongStrike]);
     assert_eq!(breaks_of(|t| t.input.lots = 3), vec![TooManyLots, RiskTooHigh]);
     assert_eq!(breaks_of(|t| t.input.index_target = Some(26_055_00)), vec![TargetTooClose]);
     assert_eq!(breaks_of(|t| t.input.rules[3] = Some(false)), vec![EntryRulesNotMet]);
