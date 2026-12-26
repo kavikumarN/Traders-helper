@@ -1,0 +1,85 @@
+import {
+  CandlestickSeries,
+  ColorType,
+  HistogramSeries,
+  LineSeries,
+  type UTCTimestamp,
+  createChart,
+  createTextWatermark,
+} from "lightweight-charts";
+import { useEffect, useRef } from "react";
+import type { Chart, Line } from "./api";
+
+export const LINES = [
+  { key: "ema9", label: "EMA 9", color: "#f2c14e" },
+  { key: "ema21", label: "EMA 21", color: "#5fa8f5" },
+  { key: "ema50", label: "EMA 50", color: "#c792ea" },
+  { key: "vwap", label: "VWAP", color: "#e6e6e6" },
+] as const;
+
+const UP = "#3fb980";
+const DOWN = "#ef6b62";
+
+/** The chart shows UTC, so India wall-clock times are passed as if they were UTC. */
+const stamp = (time: string) => (Date.parse(`${time}Z`) / 1000) as UTCTimestamp;
+
+export function PriceChart({ chart, intraday, label }: { chart: Chart; intraday: boolean; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!box.current) return;
+    const view = createChart(box.current, {
+      autoSize: true,
+      layout: {
+        background: { type: ColorType.Solid, color: "#0d1013" },
+        textColor: "#a3adb5",
+        fontFamily: "ui-monospace, Menlo, Consolas, monospace",
+        fontSize: 11,
+      },
+      grid: { vertLines: { color: "#1a1f24" }, horzLines: { color: "#1a1f24" } },
+      rightPriceScale: { borderColor: "#2a3138" },
+      timeScale: { borderColor: "#2a3138", timeVisible: intraday, secondsVisible: false },
+    });
+    const candles = view.addSeries(CandlestickSeries, {
+      upColor: UP, borderUpColor: UP, wickUpColor: UP,
+      downColor: DOWN, borderDownColor: DOWN, wickDownColor: DOWN,
+    });
+    candles.setData(
+      chart.candles.map((c) => ({
+        time: stamp(c.time), open: c.open / 100, high: c.high / 100, low: c.low / 100, close: c.close / 100,
+      })),
+    );
+    candles.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.24 } });
+
+    const volume = view.addSeries(HistogramSeries, {
+      priceScaleId: "volume", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false,
+    });
+    volume.setData(
+      chart.candles.map((c) => ({ time: stamp(c.time), value: c.volume, color: `${c.close < c.open ? DOWN : UP}66` })),
+    );
+    volume.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+
+    for (const { key, color } of LINES) {
+      const values: Line | null = chart[key];
+      if (!values) continue;
+      view
+        .addSeries(LineSeries, {
+          color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        })
+        .setData(
+          chart.candles.flatMap((c, i) => {
+            const value = values[i];
+            return value == null ? [] : [{ time: stamp(c.time), value: value / 100 }];
+          }),
+        );
+    }
+    if (chart.source === "sample") {
+      createTextWatermark(view.panes()[0]!, {
+        lines: [{ text: "SAMPLE DATA", color: "rgba(242, 193, 78, 0.16)", fontSize: 44 }],
+      });
+    }
+    const shown = intraday ? 150 : 120;
+    view.timeScale().setVisibleLogicalRange({ from: chart.candles.length - shown, to: chart.candles.length + 3 });
+    return () => view.remove();
+  }, [chart, intraday]);
+  return <div ref={box} className="chart" role="img" aria-label={label} />;
+}

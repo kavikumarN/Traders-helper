@@ -18,6 +18,9 @@ pub enum AppError {
     Conflict,
     #[error("request refused")]
     Forbidden,
+    /// Another service failed. The message is safe to show.
+    #[error("{0}")]
+    Upstream(&'static str),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("internal error: {0}")]
@@ -32,6 +35,7 @@ impl IntoResponse for AppError {
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict => (StatusCode::CONFLICT, "conflict"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream"),
             Self::Db(_) | Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
