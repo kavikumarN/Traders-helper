@@ -11,8 +11,15 @@ import { TradeForm } from "./TradeForm";
 import { TradeLog } from "./TradeLog";
 import { Problem, isTyping, useLoad } from "./ui";
 
+/** Alice Blue's login comes back to `/?screen=settings`. */
+function firstTab(): Tab {
+  const asked = new URLSearchParams(location.search).get("screen");
+  if (asked) history.replaceState(null, "", "/");
+  return TABS.find((t) => t.tab === asked)?.tab ?? "dashboard";
+}
+
 function App() {
-  const [tab, setTab] = useState<Tab>("dashboard");
+  const [tab, setTab] = useState<Tab>(firstTab);
   const [symbol, setSymbol] = useState("HDFCBANK");
   // null = a new trade; undefined = the form is closed.
   const [editing, setEditing] = useState<Trade | null>();
@@ -21,7 +28,7 @@ function App() {
     // In braces because newer browsers return a promise here, which React would take for a cleanup.
     scrollTo(0, 0);
   }, [tab, editing]);
-  const { data: quotes, error } = useLoad(market.quotes);
+  const { data: quotes, error } = useLoad(market.quotes, 5_000);
 
   const run = (command: Command) => {
     if ("newTrade" in command) return setEditing(null);

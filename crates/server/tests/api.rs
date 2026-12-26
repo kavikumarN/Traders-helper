@@ -6,7 +6,7 @@ use axum::{
 use chrono::NaiveDateTime;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use server::{App, NewsFeed, Store, router};
+use server::{AliceBlue, App, Endpoints, NewsFeed, Store, router, tick};
 use tower::ServiceExt;
 
 /// Monday 28 December 2026, 11:30 IST.
@@ -20,7 +20,14 @@ fn app() -> Router {
 }
 
 fn app_with_news(url: &str) -> Router {
-    router(App::new(Store::in_memory().unwrap(), NewsFeed::new(url, std::time::Duration::ZERO).unwrap(), clock), None)
+    router(build(url, "http://127.0.0.1:1", clock), None)
+}
+
+fn build(news: &str, alice: &str, clock: fn() -> NaiveDateTime) -> App {
+    let news = NewsFeed::new(news, std::time::Duration::ZERO).unwrap();
+    let at = |path: &str| format!("{alice}{path}");
+    let endpoints = Endpoints { api: at(""), login: at("/login"), contracts: at("/contracts") };
+    App::new(Store::in_memory().unwrap(), news, AliceBlue::new(endpoints, None).unwrap(), clock)
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -257,4 +264,67 @@ async fn the_trailing_simulation_counts_charges_and_saves_nothing() {
     assert_eq!(trades, json!([]));
     let bad = json!({"entry": 15000, "stop": 13600, "target": 17800, "bars": []});
     assert_eq!(call(&app, "POST", "/api/trail", bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+mod broker;
+
+async fn log_in(app: &Router) {
+    let saved = json!({"app_code": "CODE1", "api_secret": "SECRET1"});
+    assert_eq!(call(app, "PUT", "/api/alice-blue", saved).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(app, "GET", "/api/alice-blue/login", Value::Null).await.0, StatusCode::SEE_OTHER);
+    let back = "/api/alice-blue/callback?authCode=AUTH1&userId=AB1234";
+    assert_eq!(call(app, "GET", back, Value::Null).await.0, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_login_brings_real_prices_and_never_reveals_the_secret() {
+    let url = broker::start().await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    let (_, status) = call(&app, "GET", "/api/alice-blue", Value::Null).await;
+    assert_eq!(status["client_id"], "AB1234", "{status}");
+    assert!(!status.to_string().contains("SECRET1") && !status.to_string().contains(broker::SESSION));
+
+    tick(&state).await;
+    let (_, status) = call(&app, "GET", "/api/alice-blue", Value::Null).await;
+    assert_eq!(status["feed"]["problem"], Value::Null, "{status}");
+    assert_eq!(status["feed"]["last_candle"], "2026-12-28T11:29:00");
+    assert_eq!((status["feed"]["stale"].clone(), status["feed"]["behind"].clone()), (json!(false), json!([])));
+    assert_eq!((status["feed"]["lot_size"].clone(), status["feed"]["option_minutes_today"].clone()), (json!(65), json!(1)));
+
+    let (_, list) = call(&app, "GET", "/api/stocks", Value::Null).await;
+    assert_eq!((list["source"].clone(), list["quotes"].as_array().unwrap().len()), (json!("live"), 15), "{list}");
+    let quote = &list["quotes"][9];
+    assert_eq!((quote["symbol"].clone(), quote["last"].clone()), (json!("M&M"), json!(1234_50)));
+    assert_eq!((quote["time"].clone(), quote["vwap"].clone()), (json!("2026-12-28T11:29:00"), json!(123000.0)));
+    let (_, chart) = call(&app, "GET", "/api/stocks/M%26M/chart?interval=5m", Value::Null).await;
+    assert_eq!(chart["source"], "live", "{chart}");
+    let candles = chart["candles"].as_array().unwrap();
+    assert_eq!(candles.last().unwrap()["time"], "2026-12-28T11:25:00");
+    assert_eq!(candles.last().unwrap()["volume"], 5 * broker::VOLUME);
+    assert_eq!(call(&app, "GET", "/api/stocks/M%26M/chart?interval=1d", Value::Null).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sample_prices_stop_once_alice_blue_is_set_up() {
+    let url = broker::start().await;
+    let app = router(build("http://127.0.0.1:1", &url, clock), None);
+    // Nobody pressed Log in here, so a link from another website can't start a session.
+    call(&app, "PUT", "/api/alice-blue", json!({"app_code": "CODE1", "api_secret": "SECRET1"})).await;
+    call(&app, "GET", "/api/alice-blue/callback?authCode=AUTH1&userId=AB1234", Value::Null).await;
+    let (_, status) = call(&app, "GET", "/api/alice-blue", Value::Null).await;
+    assert_eq!((status["client_id"].clone(), status["problem"].clone()), (Value::Null, json!("Start the login again from this page.")));
+    let (status, body) = call(&app, "GET", "/api/stocks", Value::Null).await;
+    assert_eq!((status, body["code"].clone()), (StatusCode::UNAUTHORIZED, json!("login_needed")));
+
+    // A wrong secret is reported in Alice Blue's words.
+    call(&app, "PUT", "/api/alice-blue", json!({"app_code": "CODE1", "api_secret": "WRONG"})).await;
+    call(&app, "GET", "/api/alice-blue/login", Value::Null).await;
+    call(&app, "GET", "/api/alice-blue/callback?authCode=AUTH1&userId=AB1234", Value::Null).await;
+    let (_, status) = call(&app, "GET", "/api/alice-blue", Value::Null).await;
+    assert_eq!(status["problem"], "Alice Blue said: Invalid auth code");
+
+    assert_eq!(call(&app, "DELETE", "/api/alice-blue", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "GET", "/api/stocks", Value::Null).await.1["source"], "sample");
 }

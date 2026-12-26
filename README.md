@@ -2,7 +2,7 @@
 
 A local app that helps one trader follow their own NIFTY option rules and measure the results. It places no orders and gives no investment advice.
 
-**Working now:** trade log, risk limits, dashboard, stock pages and an auto exit simulator. There is no live market data yet: every price, volume and chart is made up and labelled as a sample.
+**Working now:** trade log, risk limits, dashboard, stock pages and an auto exit simulator. Prices are real once you connect Alice Blue. Until then, every price, volume and chart is made up and labelled as a sample.
 
 ## Keys
 
@@ -40,6 +40,18 @@ The app only accepts connections from the computer it runs on. Your trades and s
 | `WEB_DIR` | `apps/web/dist` | Built web app |
 | `NEWS_URL` | GDELT's search address | News service, for testing |
 
+## Connect Alice Blue
+
+You need an app from [Alice Blue's developer portal](https://a3.aliceblueonline.com/) and its app code and API secret.
+
+1. In the portal, set the app's redirect URL to `http://127.0.0.1:8787/api/alice-blue/callback`.
+2. In this app, open Settings, paste the app code and API secret, and save.
+3. Press **Log in to Alice Blue**. You enter your password on Alice Blue's own page.
+
+Log in once each trading day. While the app is open, it saves one-minute candles for Nifty, Bank Nifty, the 50 Nifty stocks and the Bank Nifty heavyweights, plus a Nifty option chain every minute the market is open. Missed candles are filled in later. Missed option chains can't be.
+
+The app code, API secret and day's session are in `data/alice-blue.json`, which Git ignores. Never share that file. The app only reads market data and has no code to place an order.
+
 ## Layout
 
 | Path | Contents |
@@ -51,6 +63,16 @@ The app only accepts connections from the computer it runs on. Your trades and s
 ## Develop
 
 Run `cargo run` and `npm run dev --prefix apps/web` side by side, then open http://localhost:5173.
+
+To try the Alice Blue screens without an account, run a stand-in that serves made-up prices, then use app code `CODE1` and secret `SECRET1`:
+
+```sh
+cargo run -p server --example stand_in
+ALICE_BLUE_API=http://127.0.0.1:8790 ALICE_BLUE_LOGIN=http://127.0.0.1:8790/login \
+  ALICE_BLUE_CONTRACTS=http://127.0.0.1:8790/contracts DATA_DIR=/tmp/stand-in cargo run
+```
+
+Run the tests:
 
 ```sh
 cargo test

@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { AliceBluePanel } from "./AliceBluePanel";
 import { ApiError, type Settings, type SettingsDoc, api } from "./api";
 import { date, fromPaise, istNow, signedRupees, toPaise } from "./format";
 import { Field, Problem, messageOf, tone, useLoad } from "./ui";
@@ -43,6 +44,8 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
+      <AliceBluePanel />
+      <h2 className="part">Your trading rules</h2>
       <p className="muted">Keep these fixed during the trial. Changing a limit partway makes the results hard to compare.</p>
       {data ? <Rules doc={data} /> : <Problem>{error}</Problem>}
       <Deposits />

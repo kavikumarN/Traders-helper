@@ -1,7 +1,9 @@
 //! Local web server for one trader. It has no login, so it only accepts requests that come
 //! from this computer's own browser: see `local_only`.
 
+mod alice;
 mod error;
+mod feed;
 mod market;
 mod news;
 mod store;
@@ -18,7 +20,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{delete, get, post, put},
 };
 use chrono::{FixedOffset, NaiveDateTime, Utc};
@@ -33,7 +35,9 @@ use tower_http::{
     trace::TraceLayer,
 };
 
+pub use alice::{AliceBlue, Endpoints};
 pub use error::AppError;
+pub use feed::{collect, tick};
 pub use news::{GDELT, GDELT_GAP, NewsFeed};
 pub use store::Store;
 
@@ -43,6 +47,8 @@ const MAX_SCREENSHOT: usize = 8 * 1024 * 1024;
 pub struct App {
     store: Arc<Mutex<Store>>,
     news: NewsFeed,
+    alice: AliceBlue,
+    feed: feed::Feed,
     clock: fn() -> NaiveDateTime,
 }
 
@@ -53,8 +59,8 @@ pub fn ist_now() -> NaiveDateTime {
 }
 
 impl App {
-    pub fn new(store: Store, news: NewsFeed, clock: fn() -> NaiveDateTime) -> Self {
-        Self { store: Arc::new(Mutex::new(store)), news, clock }
+    pub fn new(store: Store, news: NewsFeed, alice: AliceBlue, clock: fn() -> NaiveDateTime) -> Self {
+        Self { store: Arc::new(Mutex::new(store)), news, alice, feed: feed::Feed::default(), clock }
     }
 
     /// Runs database work off the async threads.
@@ -87,6 +93,9 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/cash-flows", get(list_cash_flows).post(create_cash_flow))
         .route("/cash-flows/{id}", delete(delete_cash_flow))
         .route("/trail", post(simulate_trail))
+        .route("/alice-blue", get(alice_status).put(save_alice).delete(forget_alice))
+        .route("/alice-blue/login", get(alice_login))
+        .route("/alice-blue/callback", get(alice_callback))
         .route("/stocks", get(list_stocks))
         .route("/stocks/{symbol}/chart", get(stock_chart))
         .route("/stocks/{symbol}/news", get(stock_news))
@@ -398,8 +407,71 @@ async fn delete_cash_flow(State(app): State<App>, Path(id): Path<String>) -> Res
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_stocks(State(app): State<App>) -> Json<market::Quotes> {
-    Json(market::quotes((app.clock)()))
+#[derive(Serialize)]
+struct AliceView {
+    #[serde(flatten)]
+    status: alice::Status,
+    feed: feed::Health,
+}
+
+async fn alice_status(State(app): State<App>) -> Result<Json<AliceView>, AppError> {
+    Ok(Json(AliceView { status: app.alice.status((app.clock)().date()), feed: feed::health(&app).await? }))
+}
+
+#[derive(Deserialize)]
+struct AliceApp {
+    app_code: String,
+    api_secret: String,
+}
+
+async fn save_alice(State(app): State<App>, Json(input): Json<AliceApp>) -> Result<StatusCode, AppError> {
+    let (code, secret) = (input.app_code.trim(), input.api_secret.trim());
+    let usable = |text: &str| (1..=300).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic());
+    let mut errors = Vec::new();
+    if !usable(code) {
+        errors.push(FieldError { field: "app_code", message: "Paste the app code from Alice Blue, with no spaces." });
+    }
+    if !usable(secret) {
+        errors.push(FieldError { field: "api_secret", message: "Paste the API secret from Alice Blue, with no spaces." });
+    }
+    valid(errors)?;
+    app.alice.save_app(code, secret)?;
+    tracing::info!("Alice Blue app saved");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_alice(State(app): State<App>) -> Result<StatusCode, AppError> {
+    app.alice.forget()?;
+    tracing::info!("Alice Blue app removed");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn alice_login(State(app): State<App>) -> Result<Redirect, AppError> {
+    Ok(Redirect::to(&app.alice.login_page()?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AliceReply {
+    #[serde(default)]
+    user_id: String,
+    #[serde(default)]
+    auth_code: String,
+}
+
+/// Alice Blue sends the browser here after a login. Moving on at once keeps the code out of the
+/// address bar, and Settings then shows whether it worked.
+async fn alice_callback(State(app): State<App>, Query(reply): Query<AliceReply>) -> Redirect {
+    app.alice.finish_login(&reply.user_id, &reply.auth_code, (app.clock)().date()).await;
+    if app.alice.is_connected((app.clock)().date()) {
+        // Starts the first download now instead of at the next minute.
+        tokio::spawn(async move { feed::tick(&app).await });
+    }
+    Redirect::to("/?screen=settings")
+}
+
+async fn list_stocks(State(app): State<App>) -> Result<Json<market::Quotes>, AppError> {
+    Ok(Json(market::quotes(&app).await?))
 }
 
 #[derive(Deserialize)]
@@ -413,7 +485,7 @@ async fn stock_chart(
     Query(query): Query<ChartQuery>,
 ) -> Result<Json<market::Chart>, AppError> {
     let stock = market::find(&symbol).ok_or(AppError::NotFound)?;
-    Ok(Json(market::chart(stock, query.interval, (app.clock)())))
+    Ok(Json(market::chart(&app, stock, query.interval).await?))
 }
 
 async fn stock_news(State(app): State<App>, Path(symbol): Path<String>) -> Result<Json<news::News>, AppError> {

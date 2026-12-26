@@ -1,9 +1,11 @@
-//! Stock prices and charts. Until Alice Blue is connected, every price is generated.
+//! Stock prices and charts. Until Alice Blue is set up, every price is generated.
 //! Responses carry `source`, and the web app labels anything that isn't live.
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use domain::{Candle, Paise, ema, vwap};
 use serde::{Deserialize, Serialize};
+
+use crate::{App, alice::Segment, error::AppError, feed::NIFTY_INDEX};
 
 pub struct Stock {
     pub symbol: &'static str,
@@ -13,8 +15,8 @@ pub struct Stock {
     pub indices: &'static [&'static str],
 }
 
-const NIFTY: &str = "NIFTY";
-const BANK: &str = "BANKNIFTY";
+pub const NIFTY: &str = "NIFTY";
+pub const BANK: &str = "BANKNIFTY";
 
 macro_rules! stocks {
     ($($symbol:literal, $name:literal, $phrase:literal, [$($index:ident),+];)+) => {
@@ -49,6 +51,7 @@ pub fn find(symbol: &str) -> Option<&'static Stock> {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Sample,
+    Live,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -72,8 +75,9 @@ pub struct Quote {
     low: Paise,
     volume: i64,
     vwap: Option<f64>,
-    year_high: Paise,
-    year_low: Paise,
+    /// Missing until the past year has loaded.
+    year_high: Option<Paise>,
+    year_low: Option<Paise>,
 }
 
 #[derive(Serialize)]
@@ -97,7 +101,11 @@ const SESSIONS: usize = 250;
 const CHART_SESSIONS: usize = 5;
 const BARS_PER_SESSION: i64 = 75;
 
-pub fn quotes(now: NaiveDateTime) -> Quotes {
+pub async fn quotes(app: &App) -> Result<Quotes, AppError> {
+    if app.alice.is_set_up() { live_quotes(app).await } else { Ok(sample_quotes((app.clock)())) }
+}
+
+fn sample_quotes(now: NaiveDateTime) -> Quotes {
     Quotes { source: Source::Sample, quotes: STOCKS.iter().filter_map(|s| quote(s, now)).collect() }
 }
 
@@ -117,24 +125,88 @@ fn quote(stock: &Stock, now: NaiveDateTime) -> Option<Quote> {
         low: today.low,
         volume: today.volume,
         vwap: vwap(&candles[candles.len() - BARS_PER_SESSION as usize..]).last().copied().flatten(),
-        year_high: days.iter().map(|d| d.high).max()?,
-        year_low: days.iter().map(|d| d.low).min()?,
+        year_high: days.iter().map(|d| d.high).max(),
+        year_low: days.iter().map(|d| d.low).min(),
     })
 }
 
-pub fn chart(stock: &Stock, interval: Interval, now: NaiveDateTime) -> Chart {
-    let all = sample_candles(stock.symbol, now.date());
+async fn live_quotes(app: &App) -> Result<Quotes, AppError> {
+    let now = (app.clock)();
+    if !app.alice.is_connected(now.date()) {
+        return Err(AppError::LoginNeeded);
+    }
+    let tokens: Vec<(&Stock, String)> = STOCKS.iter().filter_map(|s| Some((s, app.feed.token(s.symbol)?))).collect();
+    if tokens.is_empty() {
+        return Err(AppError::Upstream("Loading Alice Blue's list of shares. This takes a few seconds.".into()));
+    }
+    let wanted: Vec<&str> = tokens.iter().map(|(_, token)| token.as_str()).collect();
+    let mut prices = app.alice.quotes(Segment::Stock, &wanted, now.date()).await?;
+    // Alice Blue sends the time without a date. Outside market hours it belongs to the last session.
+    let day = app.feed.last_candle(NIFTY_INDEX).map_or(now.date(), |at| at.date());
+    let quotes = tokens
+        .into_iter()
+        .filter_map(|(stock, token)| {
+            let q = prices.remove(&token)?;
+            let time = NaiveTime::parse_from_str(&q.time, "%H:%M").unwrap_or(now.time());
+            let year = app.feed.daily(stock.symbol);
+            Some(Quote {
+                symbol: stock.symbol,
+                name: stock.name,
+                indices: stock.indices,
+                time: day.and_time(time),
+                last: q.last,
+                previous_close: q.previous_close,
+                open: q.open,
+                high: q.high,
+                low: q.low,
+                volume: q.volume,
+                vwap: q.average,
+                year_high: year.iter().map(|d| d.high.max(q.high)).max(),
+                year_low: year.iter().map(|d| d.low.min(q.low)).min(),
+            })
+        })
+        .collect();
+    Ok(Quotes { source: Source::Live, quotes })
+}
+
+pub async fn chart(app: &App, stock: &'static Stock, interval: Interval) -> Result<Chart, AppError> {
+    let now = (app.clock)();
+    if !app.alice.is_set_up() {
+        let all = sample_candles(stock.symbol, now.date());
+        let candles = match interval {
+            Interval::Day => Candle::daily(&all),
+            Interval::FiveMinutes => all[all.len() - CHART_SESSIONS * BARS_PER_SESSION as usize..].to_vec(),
+        };
+        return Ok(Chart::new(Source::Sample, interval, candles));
+    }
     let candles = match interval {
-        Interval::Day => Candle::daily(&all),
-        Interval::FiveMinutes => all[all.len() - CHART_SESSIONS * BARS_PER_SESSION as usize..].to_vec(),
+        Interval::Day => app.feed.daily(stock.symbol),
+        Interval::FiveMinutes => {
+            // Saved candles stay readable when today's login has ended.
+            let from = now - Duration::days(9);
+            Candle::every(5, &app.with(move |s| s.minutes(stock.symbol, from, now)).await?)
+        }
     };
-    Chart {
-        source: Source::Sample,
-        ema9: ema(&candles, 9),
-        ema21: ema(&candles, 21),
-        ema50: ema(&candles, 50),
-        vwap: (interval == Interval::FiveMinutes).then(|| vwap(&candles)),
-        candles,
+    if candles.is_empty() {
+        return Err(if app.alice.is_connected(now.date()) {
+            AppError::Upstream("This chart is still loading from Alice Blue. The first download takes about a minute.".into())
+        } else {
+            AppError::LoginNeeded
+        });
+    }
+    Ok(Chart::new(Source::Live, interval, candles))
+}
+
+impl Chart {
+    pub fn new(source: Source, interval: Interval, candles: Vec<Candle>) -> Self {
+        Self {
+            source,
+            ema9: ema(&candles, 9),
+            ema21: ema(&candles, 21),
+            ema50: ema(&candles, 50),
+            vwap: (interval == Interval::FiveMinutes).then(|| vwap(&candles)),
+            candles,
+        }
     }
 }
 

@@ -122,6 +122,22 @@ export interface SettingsDoc {
   values: Settings;
 }
 
+export interface AliceBlue {
+  app_code: string | null;
+  client_id: string | null;
+  problem: string | null;
+  feed: {
+    market_open: boolean;
+    last_candle: string | null;
+    stale: boolean;
+    behind: string[];
+    option_minutes_today: number;
+    lot_size: number | null;
+    checked_at: string | null;
+    problem: string | null;
+  };
+}
+
 export interface CashFlow {
   id: string;
   date: string;
@@ -205,13 +221,16 @@ export const api = {
     request<TrailResult>("POST", "/trail", input),
   settings: () => request<SettingsDoc>("GET", "/settings"),
   saveSettings: (doc: SettingsDoc) => request<SettingsDoc>("PUT", "/settings", doc),
+  aliceBlue: () => request<AliceBlue>("GET", "/alice-blue"),
+  saveAliceBlue: (app_code: string, api_secret: string) => request<void>("PUT", "/alice-blue", { app_code, api_secret }),
+  forgetAliceBlue: () => request<void>("DELETE", "/alice-blue"),
   cashFlows: () => request<CashFlow[]>("GET", "/cash-flows"),
   addCashFlow: (flow: CashFlow) => request<void>("POST", "/cash-flows", flow),
   deleteCashFlow: (id: string) => request<void>("DELETE", `/cash-flows/${id}`),
 };
 
 /** Anything other than live prices must be labelled wherever it's shown. */
-export type Source = "sample";
+export type Source = "sample" | "live";
 export type Interval = "5m" | "1d";
 
 export interface Quote {
@@ -226,8 +245,8 @@ export interface Quote {
   low: number;
   volume: number;
   vwap: number | null;
-  year_high: number;
-  year_low: number;
+  year_high: number | null;
+  year_low: number | null;
 }
 
 export interface Candle {
