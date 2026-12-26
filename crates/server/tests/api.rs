@@ -377,3 +377,39 @@ async fn the_chart_check_passes_only_when_a_file_agrees() {
     let (_, cleared) = call(&app, "DELETE", "/api/nifty/checks", Value::Null).await;
     assert_eq!((cleared["compared"].clone(), cleared["passed"].clone()), (json!(0), json!(false)));
 }
+
+#[tokio::test]
+async fn the_decision_waits_and_says_why() {
+    let sample = app();
+    let (status, view) = call(&sample, "GET", "/api/signal", Value::Null).await;
+    assert_eq!(
+        (status, view["decision"].clone(), view["reasons"][0]["why"].clone()),
+        (StatusCode::OK, json!("wait"), json!("sample"))
+    );
+
+    let url = broker::start().await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    tick(&state).await;
+    let levels = json!({"resistance": 27000_00, "support": 25000_00});
+    assert_eq!(call(&app, "PUT", "/api/signal/levels", levels).await.0, StatusCode::NO_CONTENT);
+    let event = json!({"id": id(9), "at": "2026-12-28T11:50:00", "name": "RBI speech"});
+    assert_eq!(call(&app, "POST", "/api/events", event).await.0, StatusCode::CREATED);
+    call(&app, "POST", "/api/trades", trade(1, "10:00", None)).await;
+
+    let (_, view) = call(&app, "GET", "/api/signal", Value::Null).await;
+    let why: Vec<_> = view["reasons"].as_array().unwrap().iter().map(|r| r["why"].as_str().unwrap()).collect();
+    assert_eq!(&why[..3], ["chart_not_matched", "blocked", "event"], "{view}");
+    assert_eq!(
+        (view["decision"].clone(), view["candle"]["time"].clone()),
+        (json!("wait"), json!("2026-12-28T11:25:00"))
+    );
+    assert_eq!(view["sides"][0]["rules"].as_array().unwrap().len(), 5);
+    assert!(view["exits"][id(1)].is_array());
+
+    let (status, replay) = call(&app, "GET", "/api/signal/replay?day=2026-12-24", Value::Null).await;
+    assert_eq!((status, replay["candles"].clone()), (StatusCode::OK, json!(75)), "{replay}");
+    let bad = json!({"resistance": 25000_00, "support": 26000_00});
+    assert_eq!(call(&app, "PUT", "/api/signal/levels", bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}

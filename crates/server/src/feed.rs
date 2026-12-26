@@ -40,6 +40,7 @@ const OVERLAP: i64 = 60;
 #[derive(Default)]
 struct State {
     contracts: Option<(NaiveDate, HashMap<String, String>, Option<i64>)>,
+    expiries: Vec<(NaiveDate, String)>,
     last: Option<HashMap<String, NaiveDateTime>>,
     daily: HashMap<String, (NaiveDateTime, Vec<Candle>)>,
     problem: Option<String>,
@@ -100,6 +101,11 @@ impl Feed {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// NIFTY option expiries still to come, nearest first.
+    pub fn expiries(&self) -> Vec<NaiveDate> {
+        self.state().expiries.iter().map(|(day, _)| *day).collect()
+    }
+
     /// Daily candles, once the collector has loaded them.
     pub fn daily(&self, symbol: &str) -> Vec<Candle> {
         self.state().daily.get(symbol).map(|(_, candles)| candles.clone()).unwrap_or_default()
@@ -147,7 +153,10 @@ async fn round(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
         let tokens = app.alice.stock_tokens().await?;
         // The lot size is only a cross-check, so its absence doesn't stop the data.
         let lot = app.alice.nifty_lot_size().await.unwrap_or_default();
-        app.feed.state().contracts = Some((today, tokens, lot));
+        let expiries = app.alice.expiries(today).await?;
+        let mut state = app.feed.state();
+        state.expiries = expiries;
+        state.contracts = Some((today, tokens, lot));
     }
     if app.feed.state().last.is_none() {
         let last = app.with(|s| s.last_minutes()).await?;
@@ -211,7 +220,9 @@ async fn sync(
     let mut candles = app.alice.minutes(segment, token, from, now).await?;
     let current = this_minute(now);
     candles.retain(|c| c.time < current && in_session(c.time));
-    let Some(newest) = candles.last().map(|c| c.time) else { return Ok(()) };
+    let Some(newest) = candles.last().map(|c| c.time) else {
+        return Ok(());
+    };
     app.with(move |store| store.save_minutes(symbol, &candles)).await?;
     let mut state = app.feed.state();
     let saved = state.last.get_or_insert_default().entry(symbol.into()).or_insert(newest);
@@ -220,7 +231,7 @@ async fn sync(
 }
 
 async fn save_chains(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
-    let expiries = app.alice.expiries(now.date()).await?;
+    let expiries = app.feed.state().expiries.clone();
     for (expiry, name) in expiries.into_iter().take(2) {
         let strikes = app.alice.option_chain(&name, now.date()).await?;
         if strikes.is_empty() {

@@ -19,6 +19,12 @@ The entry rules read Nifty spot candles, EMA 9/21/50, VWAP and volume. NSE publi
 
 The check passes with at least 10 candles compared on each of 5 days and 95% agreement. The list of 50 stocks is in `crates/server/src/feed.rs` and has to follow every index change.
 
+## Rule checker
+
+The dashboard shows BUY CE, BUY PE or WAIT from your five entry rules, using closed 5-minute candles only. It says WAIT until the chart check above has passed. The target comes from the support and resistance you enter for the day.
+
+A signal needs a touch of EMA 21 or VWAP (within 5 points) in the last 6 candles, no close beyond EMA 50 since, and the first close back beyond EMA 9. The stop goes 1 point beyond the last 6 candles. A signal stays open for the next 2 candles. The rules are in `crates/domain/src/signal.rs`.
+
 ## Auto exits
 
 The simulator replays an option's candles after entry and compares four exits for one lot: selling at +1% of the premium, a fixed target, a stop that follows the price up, and that stop with a far target 4R ahead. It can't change an order.

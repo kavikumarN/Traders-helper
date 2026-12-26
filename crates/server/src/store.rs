@@ -1,14 +1,19 @@
 use std::{collections::HashMap, path::Path};
 
 use chrono::{NaiveDate, NaiveDateTime};
-use domain::{Candle, CashFlow, Paise, Settings, Trade, TradeInput};
+use domain::{Candle, CashFlow, Levels, Paise, Settings, Trade, TradeInput};
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::error::AppError;
+use crate::{error::AppError, signal::Event};
 
 /// One script per version. A released script never changes; add a new one instead.
-const SCHEMA: &[&str] = &[include_str!("schema/1.sql"), include_str!("schema/2.sql"), include_str!("schema/3.sql")];
+const SCHEMA: &[&str] = &[
+    include_str!("schema/1.sql"),
+    include_str!("schema/2.sql"),
+    include_str!("schema/3.sql"),
+    include_str!("schema/4.sql"),
+];
 
 pub struct Store {
     conn: Connection,
@@ -322,6 +327,48 @@ impl Store {
     pub fn clear_chart_checks(&self) -> Db<()> {
         self.conn.execute("DELETE FROM chart_checks", [])?;
         Ok(())
+    }
+
+    pub fn levels(&self, day: NaiveDate) -> Db<Levels> {
+        let levels = self
+            .conn
+            .query_row("SELECT resistance, support FROM day_levels WHERE day = ?1", [text(&day)], |r| {
+                Ok(Levels { resistance: r.get(0)?, support: r.get(1)? })
+            })
+            .optional()?;
+        Ok(levels.unwrap_or_default())
+    }
+
+    pub fn save_levels(&self, day: NaiveDate, levels: Levels) -> Db<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO day_levels VALUES (?1, ?2, ?3)",
+            params![text(&day), levels.resistance, levels.support],
+        )?;
+        Ok(())
+    }
+
+    /// Events from `day` on, soonest first.
+    pub fn events(&self, day: NaiveDate) -> Db<Vec<Event>> {
+        let mut statement = self.conn.prepare("SELECT id, at, name FROM events WHERE at >= ?1 ORDER BY at, id")?;
+        let events = statement
+            .query_map([text(&day)], |r| Ok(Event { id: r.get("id")?, at: parse(r, "at")?, name: r.get("name")? }))?
+            .collect::<Result<_, _>>()?;
+        Ok(events)
+    }
+
+    pub fn insert_event(&self, event: &Event) -> Db<()> {
+        self.conn.execute(
+            "INSERT INTO events (id, at, name) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO NOTHING",
+            params![event.id, text(&event.at), event.name],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_event(&self, id: &str) -> Db<()> {
+        match self.conn.execute("DELETE FROM events WHERE id = ?1", [id])? {
+            0 => Err(AppError::NotFound),
+            _ => Ok(()),
+        }
     }
 
     pub fn save_option_snapshot(&self, at: NaiveDateTime, expiry: NaiveDate, body: &str) -> Db<()> {

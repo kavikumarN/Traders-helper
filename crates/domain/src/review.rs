@@ -1,4 +1,4 @@
-use chrono::{Datelike, NaiveTime, Weekday};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use serde::Serialize;
 
 use crate::{Block, CashFlow, Mode, Paise, Settings, Setup, Side, Trade, TradeInput, day_status, in_entry_window};
@@ -50,12 +50,12 @@ fn index_target_points(t: &TradeInput) -> Option<Paise> {
 
 /// Wednesday to Friday trade the current week; Monday and Tuesday trade the next.
 /// NIFTY weeklies expire on Tuesday, or on Monday when Tuesday is a holiday.
-fn expiry_ok(settings: &Settings, t: &TradeInput) -> bool {
-    let days = (t.expiry - t.entry_at.date()).num_days();
-    match t.entry_at.weekday() {
+pub fn expiry_ok(settings: &Settings, entry_at: NaiveDateTime, expiry: NaiveDate) -> bool {
+    let days = (expiry - entry_at.date()).num_days();
+    match entry_at.weekday() {
         Weekday::Mon => (6..=8).contains(&days),
         Weekday::Tue => {
-            let before_11 = t.entry_at.time() < NaiveTime::from_hms_opt(11, 0, 0).expect("valid time");
+            let before_11 = entry_at.time() < NaiveTime::from_hms_opt(11, 0, 0).expect("valid time");
             (6..=8).contains(&days) || (settings.tuesday_current_week && days == 0 && before_11)
         }
         _ => (0..=6).contains(&days),
@@ -86,7 +86,7 @@ pub fn rule_breaks(settings: &Settings, trades: &[Trade], flows: &[CashFlow], tr
         Break::EntryRulesNotMet,
     );
     check(!in_entry_window(t.entry_at), Break::OutsideWindow);
-    check(!expiry_ok(settings, t), Break::WrongExpiry);
+    check(!expiry_ok(settings, t.entry_at, t.expiry), Break::WrongExpiry);
     let last_exit = t.entry_at.date().and_hms_opt(15, 10, 59).expect("valid time");
     check(t.exit_at.is_some_and(|x| x > last_exit), Break::ExitedLate);
 

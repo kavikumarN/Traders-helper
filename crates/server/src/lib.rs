@@ -7,6 +7,7 @@ mod feed;
 mod market;
 mod news;
 mod nifty;
+mod signal;
 mod store;
 
 use std::{
@@ -97,6 +98,11 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/alice-blue", get(alice_status).put(save_alice).delete(forget_alice))
         .route("/alice-blue/login", get(alice_login))
         .route("/alice-blue/callback", get(alice_callback))
+        .route("/signal", get(signal::view))
+        .route("/signal/levels", put(signal::save_levels))
+        .route("/signal/replay", get(signal::replay))
+        .route("/events", post(signal::add_event))
+        .route("/events/{id}", delete(signal::delete_event))
         .route("/nifty", get(nifty::view))
         .route("/nifty/checks", post(nifty::save_check).delete(nifty::clear_checks))
         .route("/nifty/import", post(nifty::import))

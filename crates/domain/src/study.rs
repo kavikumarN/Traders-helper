@@ -57,6 +57,22 @@ impl Study {
         self
     }
 
+    /// Adds the candle still being built, for an early look. Its volume isn't known yet, so VWAP
+    /// carries over and the volume rule stays unanswered.
+    pub fn preview(&self, forming: Candle) -> Self {
+        let mut candles = self.candles.clone();
+        candles.push(forming);
+        let carried = |line: &[Option<f64>], last| line.iter().copied().chain([last]).collect();
+        Self {
+            ema9: ema(&candles, 9),
+            ema21: ema(&candles, 21),
+            ema50: ema(&candles, 50),
+            vwap: carried(&self.vwap, self.vwap.last().copied().flatten()),
+            average_volume: carried(&self.average_volume, None),
+            candles,
+        }
+    }
+
     pub fn position(&self, time: NaiveDateTime) -> Option<usize> {
         self.candles.binary_search_by_key(&time, |c| c.time).ok()
     }

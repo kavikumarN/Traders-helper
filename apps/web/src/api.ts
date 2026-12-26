@@ -291,6 +291,66 @@ export interface Nifty extends Chart {
   match: ChartMatch;
 }
 
+export interface SideCheck {
+  side: Side;
+  rules: [Answer, Answer, Answer, Answer, Answer];
+  index_stop: number | null;
+  stop_points: number | null;
+  target: number | null;
+  target_points: number | null;
+}
+
+export interface Levels {
+  resistance: number | null;
+  support: number | null;
+}
+
+export interface MarketEvent {
+  id: string;
+  at: string;
+  name: string;
+}
+
+export type WaitReason =
+  | { why: "sample" | "chart_not_matched" | "data_stale" | "market_closed" | "no_expiry" | "no_setup" }
+  | { why: "blocked"; block: Block }
+  | { why: "event"; name: string; at: string };
+
+export interface Signal {
+  side: Side;
+  time: string;
+  trigger: number;
+  enter_before: string;
+  index_stop: number;
+  target: number;
+  atm_strike: number;
+  itm_strike: number;
+  atm_premium_stop: number;
+  itm_premium_stop: number;
+  expiry: string | null;
+}
+
+export interface SignalView {
+  source: Source;
+  decision: "buy_ce" | "buy_pe" | "wait";
+  reasons: WaitReason[];
+  signal: Signal | null;
+  candle: Candle | null;
+  sides: SideCheck[];
+  early: Side[];
+  levels: Levels;
+  events: MarketEvent[];
+  exits: Record<string, ExitReason[]>;
+  match: ChartMatch;
+}
+
+export interface Replay {
+  source: Source;
+  candles: number;
+  levels: Levels;
+  rows: { time: string; close: number; side: SideCheck }[];
+}
+
 export interface MatchImport {
   compared: number;
   agreed: number;
@@ -317,6 +377,11 @@ export interface News {
 const stock = (symbol: string) => `/stocks/${encodeURIComponent(symbol)}`;
 
 export const market = {
+  signal: () => request<SignalView>("GET", "/signal"),
+  saveLevels: (levels: Levels) => request<void>("PUT", "/signal/levels", levels),
+  replay: (day: string) => request<Replay>("GET", `/signal/replay?day=${day}`),
+  addEvent: (event: MarketEvent) => request<void>("POST", "/events", event),
+  deleteEvent: (id: string) => request<void>("DELETE", `/events/${id}`),
   nifty: () => request<Nifty>("GET", "/nifty"),
   saveCheck: (time: string, agrees: boolean) => request<ChartMatch>("POST", "/nifty/checks", { time, agrees }),
   clearChecks: () => request<ChartMatch>("DELETE", "/nifty/checks"),
