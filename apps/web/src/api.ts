@@ -269,6 +269,45 @@ export interface Chart {
   vwap: Line | null;
 }
 
+export interface Answers {
+  ce_trend: boolean;
+  pe_trend: boolean;
+  busy: boolean;
+}
+
+export interface ChartMatch {
+  days: number;
+  needed_days: number;
+  compared: number;
+  agreed: number;
+  passed: boolean;
+}
+
+export interface Nifty extends Chart {
+  forming: Candle | null;
+  average_volume: Line;
+  answers: (Answers | null)[];
+  checks: Record<string, boolean>;
+  match: ChartMatch;
+}
+
+export interface MatchImport {
+  compared: number;
+  agreed: number;
+  differences: {
+    time: string;
+    ours: Answers;
+    theirs: Answers;
+    our_close: number;
+    their_close: number;
+    our_vwap: number | null;
+    their_vwap: number | null;
+    our_volume: number;
+    their_volume: number;
+  }[];
+  match: ChartMatch;
+}
+
 export interface News {
   articles: { title: string; url: string; site: string; seen_at: string }[];
   fetched_at: string;
@@ -278,6 +317,10 @@ export interface News {
 const stock = (symbol: string) => `/stocks/${encodeURIComponent(symbol)}`;
 
 export const market = {
+  nifty: () => request<Nifty>("GET", "/nifty"),
+  saveCheck: (time: string, agrees: boolean) => request<ChartMatch>("POST", "/nifty/checks", { time, agrees }),
+  clearChecks: () => request<ChartMatch>("DELETE", "/nifty/checks"),
+  importChart: (file: File) => request<MatchImport>("POST", "/nifty/import", file),
   quotes: () => request<{ source: Source; quotes: Quote[] }>("GET", "/stocks"),
   chart: (symbol: string, interval: Interval) => request<Chart>("GET", `${stock(symbol)}/chart?interval=${interval}`),
   news: (symbol: string) => request<News>("GET", `${stock(symbol)}/news`),

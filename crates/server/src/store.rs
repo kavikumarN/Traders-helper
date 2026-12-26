@@ -8,7 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::error::AppError;
 
 /// One script per version. A released script never changes; add a new one instead.
-const SCHEMA: &[&str] = &[include_str!("schema/1.sql"), include_str!("schema/2.sql")];
+const SCHEMA: &[&str] = &[include_str!("schema/1.sql"), include_str!("schema/2.sql"), include_str!("schema/3.sql")];
 
 pub struct Store {
     conn: Connection,
@@ -282,6 +282,46 @@ impl Store {
             })?
             .collect::<Result<_, _>>()?;
         Ok(candles)
+    }
+
+    /// The added-up volume of `symbols` in each minute, and how many of them traded.
+    pub fn volumes(
+        &self,
+        symbols: &[&str],
+        from: NaiveDateTime,
+        to: NaiveDateTime,
+    ) -> Db<Vec<(NaiveDateTime, i64, i64)>> {
+        let symbols = serde_json::to_string(symbols).map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut statement = self.conn.prepare_cached(
+            "SELECT time, SUM(volume) AS volume, COUNT(*) AS stocks FROM minutes
+             WHERE time >= ?1 AND time < ?2 AND symbol IN (SELECT value FROM json_each(?3))
+             GROUP BY time ORDER BY time",
+        )?;
+        let rows = statement
+            .query_map(params![text(&from), text(&to), symbols], |r| {
+                Ok((parse(r, "time")?, r.get("volume")?, r.get("stocks")?))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn chart_checks(&self) -> Db<Vec<(NaiveDateTime, bool)>> {
+        let mut statement = self.conn.prepare("SELECT time, agrees FROM chart_checks ORDER BY time")?;
+        let checks = statement.query_map([], |r| Ok((parse(r, "time")?, r.get("agrees")?)))?.collect::<Result<_, _>>()?;
+        Ok(checks)
+    }
+
+    pub fn save_chart_checks(&self, checks: &[(NaiveDateTime, bool)]) -> Db<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (time, agrees) in checks {
+            tx.execute("INSERT OR REPLACE INTO chart_checks VALUES (?1, ?2)", params![text(time), agrees])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub fn clear_chart_checks(&self) -> Db<()> {
+        self.conn.execute("DELETE FROM chart_checks", [])?;
+        Ok(())
     }
 
     pub fn save_option_snapshot(&self, at: NaiveDateTime, expiry: NaiveDate, body: &str) -> Db<()> {

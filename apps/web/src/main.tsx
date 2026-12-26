@@ -4,6 +4,7 @@ import { type Quote, type Trade, api, market } from "./api";
 import { AutoExits } from "./AutoExits";
 import { type Command, TABS, type Tab, readCommand } from "./commands";
 import { Dashboard } from "./Dashboard";
+import { NiftyPage } from "./NiftyPage";
 import { SettingsPage } from "./SettingsPage";
 import { Stocks } from "./Stocks";
 import "./styles.css";
@@ -76,6 +77,8 @@ function App() {
           <Editor trade={editing ?? undefined} onDone={() => setEditing(undefined)} />
         ) : tab === "dashboard" ? (
           <Dashboard {...pages} />
+        ) : tab === "nifty" ? (
+          <NiftyPage />
         ) : tab === "stocks" ? (
           <Stocks quotes={quotes} error={error} symbol={symbol} onSelect={setSymbol} />
         ) : tab === "log" ? (

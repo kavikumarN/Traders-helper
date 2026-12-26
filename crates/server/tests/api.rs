@@ -328,3 +328,52 @@ async fn sample_prices_stop_once_alice_blue_is_set_up() {
     assert_eq!(call(&app, "DELETE", "/api/alice-blue", Value::Null).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&app, "GET", "/api/stocks", Value::Null).await.1["source"], "sample");
 }
+
+/// The app's own candles written the way TradingView exports a chart.
+fn as_chart_file(view: &Value, vwap_shift: f64) -> String {
+    let mut file = String::from("time,open,high,low,close,VWAP,Upper Band #1,EMA,EMA,EMA,Volume,Volume MA\n");
+    for (i, c) in view["candles"].as_array().unwrap().iter().enumerate() {
+        let rupees = |key: &str| c[key].as_f64().unwrap() / 100.0;
+        let vwap = view["vwap"][i].as_f64().unwrap() / 100.0 + vwap_shift;
+        file += &format!(
+            "{}+05:30,{},{},{},{},{vwap},0,0,0,0,{},0\n",
+            c["time"].as_str().unwrap(), rupees("open"), rupees("high"), rupees("low"), rupees("close"), c["volume"]
+        );
+    }
+    file
+}
+
+async fn upload(app: &Router, file: String) -> (StatusCode, Value) {
+    let request = Request::post("/api/nifty/import").header("host", "localhost:8787").body(Body::from(file)).unwrap();
+    send(app, request).await
+}
+
+#[tokio::test]
+async fn the_chart_check_passes_only_when_a_file_agrees() {
+    let url = broker::start().await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    assert_eq!(upload(&app, "time".into()).await.0, StatusCode::BAD_REQUEST, "samples can't be matched");
+    log_in(&app).await;
+    tick(&state).await;
+
+    let (status, view) = call(&app, "GET", "/api/nifty", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let last = view["candles"].as_array().unwrap().last().unwrap();
+    // 11:25 to 11:29 is saved by 11:30, so that candle has closed.
+    assert_eq!((last["time"].clone(), last["volume"].clone()), (json!("2026-12-28T11:25:00"), json!(50 * 5 * broker::VOLUME)));
+    assert_eq!(view["match"]["passed"], false);
+
+    let (status, wrong) = upload(&app, as_chart_file(&view, 90.0)).await;
+    assert_eq!(status, StatusCode::OK, "{wrong}");
+    assert!(!wrong["differences"].as_array().unwrap().is_empty());
+    assert_eq!(wrong["match"]["passed"], false);
+
+    let (_, right) = upload(&app, as_chart_file(&view, 0.0)).await;
+    assert_eq!((right["compared"].clone(), right["match"]["passed"].clone()), (right["agreed"].clone(), json!(true)), "{right}");
+
+    let (_, one) = call(&app, "POST", "/api/nifty/checks", json!({"time": "2026-12-28T11:25:00", "agrees": false})).await;
+    assert_eq!(one["agreed"].as_i64().unwrap() + 1, one["compared"].as_i64().unwrap());
+    let (_, cleared) = call(&app, "DELETE", "/api/nifty/checks", Value::Null).await;
+    assert_eq!((cleared["compared"].clone(), cleared["passed"].clone()), (json!(0), json!(false)));
+}

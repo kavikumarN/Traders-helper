@@ -9,9 +9,15 @@ A local app that helps one trader follow their own NIFTY option rules and measur
 | Key | Action |
 | --- | --- |
 | `/` | Type a stock or screen name, then Enter |
-| `1` to `5` | Dashboard, Stocks, Trade log, Auto exits, Settings |
+| `1` to `9` | The screens, in the order of the menu |
 | `N` | Log a trade |
 | `↑` `↓` | Change stock on the Stocks screen |
+
+## Match your TradingView chart
+
+The entry rules read Nifty spot candles, EMA 9/21/50, VWAP and volume. NSE publishes no index volume, so the app adds up the 50 stocks, [as TradingView does](https://www.tradingview.com/blog/en/volume-for-more-nse-stock-indices-55704/). The Nifty screen checks that both charts give the same trend and volume answers, either from a file downloaded from TradingView or candle by candle.
+
+The check passes with at least 10 candles compared on each of 5 days and 95% agreement. The list of 50 stocks is in `crates/server/src/feed.rs` and has to follow every index change.
 
 ## Auto exits
 

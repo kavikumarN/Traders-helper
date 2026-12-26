@@ -6,6 +6,7 @@ import {
   type UTCTimestamp,
   createChart,
   createTextWatermark,
+  type LogicalRange,
 } from "lightweight-charts";
 import { useEffect, useRef } from "react";
 import type { Chart, Line } from "./api";
@@ -25,6 +26,8 @@ const stamp = (time: string) => (Date.parse(`${time}Z`) / 1000) as UTCTimestamp;
 
 export function PriceChart({ chart, intraday, label }: { chart: Chart; intraday: boolean; label: string }) {
   const box = useRef<HTMLDivElement>(null);
+  // Where the trader had scrolled to, so a refresh doesn't move the chart under them.
+  const seen = useRef<{ label: string; range: LogicalRange }>(undefined);
   useEffect(() => {
     if (!box.current) return;
     const view = createChart(box.current, {
@@ -78,8 +81,14 @@ export function PriceChart({ chart, intraday, label }: { chart: Chart; intraday:
       });
     }
     const shown = intraday ? 150 : 120;
-    view.timeScale().setVisibleLogicalRange({ from: chart.candles.length - shown, to: chart.candles.length + 3 });
-    return () => view.remove();
-  }, [chart, intraday]);
+    const latest = { from: chart.candles.length - shown, to: chart.candles.length + 3 };
+    view.timeScale().setVisibleLogicalRange(seen.current?.label === label ? seen.current.range : latest);
+    return () => {
+      const range = view.timeScale().getVisibleLogicalRange();
+      const atEnd = range && range.to >= chart.candles.length;
+      seen.current = range && !atEnd ? { label, range } : undefined;
+      view.remove();
+    };
+  }, [chart, intraday, label]);
   return <div ref={box} className="chart" role="img" aria-label={label} />;
 }

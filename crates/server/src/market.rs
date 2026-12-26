@@ -94,7 +94,7 @@ pub struct Chart {
     ema21: Vec<Option<f64>>,
     ema50: Vec<Option<f64>>,
     /// Only on intraday charts, because VWAP restarts every day.
-    vwap: Option<Vec<Option<f64>>>,
+    pub vwap: Option<Vec<Option<f64>>>,
 }
 
 const SESSIONS: usize = 250;
@@ -229,7 +229,7 @@ impl Random {
 }
 
 /// Made-up 5-minute candles. Every stock starts at 1,000, so none can be taken for a real price.
-fn sample_candles(symbol: &str, today: NaiveDate) -> Vec<Candle> {
+pub fn sample_candles(symbol: &str, today: NaiveDate) -> Vec<Candle> {
     let mut days: Vec<NaiveDate> = (1..)
         .map(|back| today - Duration::days(back))
         .filter(|d| !matches!(d.weekday(), Weekday::Sat | Weekday::Sun))
