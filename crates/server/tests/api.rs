@@ -239,3 +239,22 @@ async fn a_news_failure_is_reported_plainly() {
     let (status, body) = call(&app(), "GET", "/api/stocks/INFY/news", Value::Null).await;
     assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("upstream")));
 }
+
+#[tokio::test]
+async fn the_trailing_simulation_counts_charges_and_saves_nothing() {
+    let app = app();
+    let bar = |high: i64, low: i64, close: i64| json!({"high": high, "low": low, "close": close});
+    // Closes 1R ahead, then falls back: the fixed plan loses in full, the trail breaks even.
+    let input = json!({"entry": 15000, "stop": 13600, "target": 17800,
+        "bars": [bar(16600, 14900, 16500), bar(16500, 13500, 13700)]});
+    let (status, result) = call(&app, "POST", "/api/trail", input).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["quick_net"], 150 * 65 - 7000);
+    assert_eq!(result["fixed_net"], -1400 * 65 - 7000);
+    assert_eq!(result["trailing_net"], 110 * 65 - 7000);
+    assert_eq!(result["both_net"], 110 * 65 - 7000);
+    let (_, trades) = call(&app, "GET", "/api/trades", Value::Null).await;
+    assert_eq!(trades, json!([]));
+    let bad = json!({"entry": 15000, "stop": 13600, "target": 17800, "bars": []});
+    assert_eq!(call(&app, "POST", "/api/trail", bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}

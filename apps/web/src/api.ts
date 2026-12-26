@@ -129,6 +129,32 @@ export interface CashFlow {
   note: string;
 }
 
+export interface TrailBar {
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface TrailPath {
+  stops: number[];
+  exit: number;
+  ending: "stop" | "raised_stop" | "target" | "idle" | "still_open";
+}
+
+export interface TrailResult {
+  quantity: number;
+  trail_distance: number;
+  average_swing: number;
+  quick: TrailPath;
+  fixed: TrailPath;
+  trailing: TrailPath;
+  both: TrailPath;
+  quick_net: number;
+  fixed_net: number;
+  trailing_net: number;
+  both_net: number;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -175,6 +201,8 @@ export const api = {
   voidTrade: (id: string, version: number, reason: string) =>
     request<void>("POST", `/trades/${id}/void`, { version, reason }),
   saveScreenshot: (id: string, file: File) => request<void>("PUT", `/trades/${id}/screenshot`, file),
+  simulateTrail: (input: { entry: number; stop: number; target: number; bars: TrailBar[] }) =>
+    request<TrailResult>("POST", "/trail", input),
   settings: () => request<SettingsDoc>("GET", "/settings"),
   saveSettings: (doc: SettingsDoc) => request<SettingsDoc>("PUT", "/settings", doc),
   cashFlows: () => request<CashFlow[]>("GET", "/cash-flows"),

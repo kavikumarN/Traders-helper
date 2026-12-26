@@ -6,10 +6,12 @@ mod limits;
 mod market;
 mod model;
 mod review;
+mod trail;
 mod validate;
 
 pub use limits::*;
 pub use market::*;
 pub use model::*;
 pub use review::*;
+pub use trail::*;
 pub use validate::*;

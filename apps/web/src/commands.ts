@@ -1,12 +1,13 @@
 import type { Quote } from "./api";
 
-export type Tab = "dashboard" | "stocks" | "log" | "settings";
+export type Tab = "dashboard" | "stocks" | "log" | "exits" | "settings";
 export type Command = { tab: Tab } | { stock: string } | { newTrade: true };
 
 export const TABS: { tab: Tab; label: string; word: string }[] = [
   { tab: "dashboard", label: "Dashboard", word: "DASH" },
   { tab: "stocks", label: "Stocks", word: "STOCKS" },
   { tab: "log", label: "Trade log", word: "LOG" },
+  { tab: "exits", label: "Auto exits", word: "EXITS" },
   { tab: "settings", label: "Settings", word: "SET" },
 ];
 

@@ -2,16 +2,22 @@
 
 A local app that helps one trader follow their own NIFTY option rules and measure the results. It places no orders and gives no investment advice.
 
-**Working now:** trade log, risk limits, dashboard and stock pages. There is no live market data yet: every price, volume and chart is made up and labelled as a sample.
+**Working now:** trade log, risk limits, dashboard, stock pages and an auto exit simulator. There is no live market data yet: every price, volume and chart is made up and labelled as a sample.
 
 ## Keys
 
 | Key | Action |
 | --- | --- |
 | `/` | Type a stock or screen name, then Enter |
-| `1` to `4` | Dashboard, Stocks, Trade log, Settings |
+| `1` to `5` | Dashboard, Stocks, Trade log, Auto exits, Settings |
 | `N` | Log a trade |
 | `↑` `↓` | Change stock on the Stocks screen |
+
+## Auto exits
+
+The simulator replays an option's candles after entry and compares four exits for one lot: selling at +1% of the premium, a fixed target, a stop that follows the price up, and that stop with a far target 4R ahead. It can't change an order.
+
+1R is the entry premium minus the first stop. A close 1R ahead moves the stop to entry plus charges. From a close 2R ahead, the stop sits 1R below the best close. It never moves down, and only moves when a candle has closed. The rules are in `crates/domain/src/trail.rs`.
 
 ## Run it
 

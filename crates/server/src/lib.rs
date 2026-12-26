@@ -23,9 +23,9 @@ use axum::{
 };
 use chrono::{FixedOffset, NaiveDateTime, Utc};
 use domain::{
-    Account, Break, CashFlow, DayStatus, FieldError, Moneyness, Paise, Settings, StopSize, Trade, TradeInput,
-    TrialSummary, account_at, day_status, in_entry_window, largest_stop, planned_risk, rule_breaks, trial_summary,
-    validate_settings, validate_trade,
+    Account, Break, CashFlow, Comparison, DayStatus, FieldError, Moneyness, Paise, Settings, StopSize, Trade,
+    TradeInput, TrailInput, TrailRules, TrialSummary, account_at, compare, day_status, in_entry_window, largest_stop,
+    planned_risk, rule_breaks, trial_summary, validate_settings, validate_trade, validate_trail,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::{
@@ -86,6 +86,7 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/settings", get(get_settings).put(put_settings))
         .route("/cash-flows", get(list_cash_flows).post(create_cash_flow))
         .route("/cash-flows/{id}", delete(delete_cash_flow))
+        .route("/trail", post(simulate_trail))
         .route("/stocks", get(list_stocks))
         .route("/stocks/{symbol}/chart", get(stock_chart))
         .route("/stocks/{symbol}/news", get(stock_news))
@@ -418,4 +419,35 @@ async fn stock_chart(
 async fn stock_news(State(app): State<App>, Path(symbol): Path<String>) -> Result<Json<news::News>, AppError> {
     let stock = market::find(&symbol).ok_or(AppError::NotFound)?;
     Ok(Json(app.news.for_stock(stock).await?))
+}
+
+#[derive(Serialize)]
+struct TrailResult {
+    #[serde(flatten)]
+    comparison: Comparison,
+    quantity: i64,
+    quick_net: Paise,
+    fixed_net: Paise,
+    trailing_net: Paise,
+    both_net: Paise,
+}
+
+/// A what-if on candles the trader typed in, for one lot. It saves nothing and touches no order.
+async fn simulate_trail(State(app): State<App>, Json(input): Json<TrailInput>) -> Result<Json<TrailResult>, AppError> {
+    valid(validate_trail(&input))?;
+    let (settings, _) = app.with(Store::settings).await?;
+    let quantity = settings.lot_size;
+    let charges = settings.charges_allowance;
+    let per_unit = (charges + quantity - 1) / quantity;
+    // Rounded up to a whole 5-paise tick, so the breakeven stop covers the charges in full.
+    let comparison = compare(&input, (per_unit + 4) / 5 * 5, TrailRules::default());
+    let net = |exit: Paise| (exit - input.entry) * quantity - charges;
+    Ok(Json(TrailResult {
+        quantity,
+        quick_net: net(comparison.quick.exit),
+        fixed_net: net(comparison.fixed.exit),
+        trailing_net: net(comparison.trailing.exit),
+        both_net: net(comparison.both.exit),
+        comparison,
+    }))
 }

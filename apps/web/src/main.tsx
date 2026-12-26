@@ -1,6 +1,7 @@
 import { type FormEvent, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type Quote, type Trade, api, market } from "./api";
+import { AutoExits } from "./AutoExits";
 import { type Command, TABS, type Tab, readCommand } from "./commands";
 import { Dashboard } from "./Dashboard";
 import { SettingsPage } from "./SettingsPage";
@@ -15,6 +16,11 @@ function App() {
   const [symbol, setSymbol] = useState("HDFCBANK");
   // null = a new trade; undefined = the form is closed.
   const [editing, setEditing] = useState<Trade | null>();
+  // Otherwise a new screen opens as far down as the last one was scrolled.
+  useEffect(() => {
+    // In braces because newer browsers return a promise here, which React would take for a cleanup.
+    scrollTo(0, 0);
+  }, [tab, editing]);
   const { data: quotes, error } = useLoad(market.quotes);
 
   const run = (command: Command) => {
@@ -67,12 +73,14 @@ function App() {
           <Stocks quotes={quotes} error={error} symbol={symbol} onSelect={setSymbol} />
         ) : tab === "log" ? (
           <TradeLog {...pages} />
+        ) : tab === "exits" ? (
+          <AutoExits />
         ) : (
           <SettingsPage />
         )}
       </main>
       <footer>
-        <kbd>/</kbd> command <kbd>1</kbd>–<kbd>4</kbd> screens <kbd>N</kbd> new trade <kbd>↑</kbd> <kbd>↓</kbd> change stock
+        <kbd>/</kbd> command <kbd>1</kbd>–<kbd>{TABS.length}</kbd> screens <kbd>N</kbd> new trade <kbd>↑</kbd> <kbd>↓</kbd> change stock
       </footer>
     </>
   );

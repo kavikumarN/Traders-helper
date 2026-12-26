@@ -100,6 +100,7 @@ form:not(.command) { max-width: 1100px; }
 .notice, .problem { padding: 6px 10px; border-left: 4px solid var(--accent); background: var(--warn-bg); }
 .problem { border-color: var(--bad); background: var(--bad-bg); }
 
+.cards + .notice, .cards + .scroll, .notice + .scroll { margin-top: 8px; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; background: var(--panel); }
 th, td { padding: 5px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
