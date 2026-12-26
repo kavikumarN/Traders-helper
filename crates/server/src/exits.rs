@@ -24,6 +24,7 @@ const EVERY: StdDuration = StdDuration::from_secs(5);
 /// The last price before a 5-minute mark counts as the close only if it's this fresh.
 const CLOSE_AGE: Duration = Duration::seconds(15);
 const PRICE_AGE: Duration = Duration::minutes(2);
+const CLOCK_ERROR: Duration = Duration::seconds(30);
 /// A change that Alice Blue didn't carry out is tried again after this long, and only a few times.
 const RETRY: Duration = Duration::seconds(60);
 /// Putting a stop back is tried sooner and never given up, because the trade has no stop until it works.
@@ -238,7 +239,16 @@ async fn latest_price(app: &App, trade: &Trade, state: &mut ExitState, now: Naiv
     let quote = quote.ok_or_else(|| refuse("Alice Blue sent no price for this option."))?;
     let time = ["%H:%M", "%H:%M:%S"].iter().find_map(|format| NaiveTime::parse_from_str(&quote.time, format).ok());
     let time = time.ok_or_else(|| refuse("Alice Blue didn't say how old the option's price is, so nothing is changed."))?;
-    if now - now.date().and_time(time) > PRICE_AGE {
+    let traded = now.date().and_time(time);
+    // Docker's clock can fall behind while the computer sleeps, which would make old prices look new.
+    if traded - now > CLOCK_ERROR {
+        return Err(refuse(format!(
+            "The option last traded at {}, but the app's clock says {}. Restart Docker to correct the clock.",
+            quote.time,
+            now.format("%H:%M")
+        )));
+    }
+    if now - traded > PRICE_AGE {
         return Err(refuse(format!("The option's last price is from {}, so nothing is changed.", quote.time)));
     }
     let before = app.exits.memory().prices.insert(trade.id.clone(), (now, quote.last));

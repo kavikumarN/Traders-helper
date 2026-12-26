@@ -640,7 +640,7 @@ async fn paper_trades_only_say_what_would_happen() {
 
 #[tokio::test]
 async fn an_old_or_undated_price_changes_nothing() {
-    for (time, reason) in [("11:25", "last price is from 11:25"), ("", "didn't say how old")] {
+    for (time, reason) in [("11:25", "last price is from 11:25"), ("11:34", "app's clock says 11:31"), ("", "didn't say how old")] {
         let (state, app, desk) = with_open_trade(json!({"target": true, "trailing": true})).await;
         {
             let mut desk = desk.lock().unwrap();

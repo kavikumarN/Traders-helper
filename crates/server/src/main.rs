@@ -1,4 +1,9 @@
-use std::{env, error::Error, net::Ipv4Addr, path::PathBuf};
+use std::{
+    env,
+    error::Error,
+    net::{IpAddr, Ipv4Addr},
+    path::PathBuf,
+};
 
 use server::{AliceBlue, App, Endpoints, GDELT, GDELT_GAP, NewsFeed, Store, collect, guard, ist_now, router};
 use tracing_subscriber::EnvFilter;
@@ -37,8 +42,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tracing::warn!("the web app isn't built, so only the API is available");
     }
 
-    // Loopback only: the app has no login and holds private trading records.
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    // Loopback only: the app has no login and holds private trading records. The Docker image listens on
+    // all of the container's addresses, and compose.yaml publishes the port on the computer's loopback.
+    let address = env::var("BIND_ADDRESS").map_or(Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)), |a| a.parse())?;
+    let listener = tokio::net::TcpListener::bind((address, port)).await?;
     tracing::info!("open http://localhost:{port}");
     axum::serve(listener, router(app, web_dir))
         .with_graceful_shutdown(async {

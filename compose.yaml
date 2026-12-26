@@ -1,0 +1,24 @@
+name: traders-helper
+
+services:
+  app:
+    build: .
+    image: traders-helper
+    ports:
+      # Keep 127.0.0.1. Without it, anyone on your network could open the app, which has no login.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      # Trades, settings, saved prices and the Alice Blue login.
+      - data:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  data:
+    name: traders-helper-data

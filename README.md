@@ -61,6 +61,30 @@ Until you enter a trade's real charges, the app estimates them from [Alice Blue'
 
 ## Run it
 
+You need [Docker Desktop](https://docs.docker.com/get-started/get-docker/), or Docker Engine with Compose on Linux. In this folder, run:
+
+```sh
+docker compose up -d --build
+```
+
+The first build takes several minutes. Open http://localhost:8787, then set your start capital and trial start in Settings.
+
+| To | Run |
+| --- | --- |
+| Stop the app | `docker compose stop` |
+| Start it again | `docker compose start` |
+| Update it | `git pull`, then `docker compose up -d --build` |
+| See its log | `docker compose logs -f` |
+| Back up | `docker compose stop`, `docker compose cp app:/data ./backup`, `docker compose start` |
+
+The app starts again with Docker unless you stopped it. It works only while the computer is awake, so turn off sleep during market hours. Its times are always India time, whatever the computer is set to.
+
+**Your data** is in a Docker volume called `traders-helper-data`, which restarts and updates keep. `docker compose down -v` deletes it for good. A backup also holds your Alice Blue secret, so keep it private and out of Git.
+
+**Access** is limited to the computer it runs on. Keep `127.0.0.1` in `compose.yaml`, because the app has no login of its own.
+
+### Without Docker
+
 You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22 or later.
 
 ```sh
@@ -69,13 +93,21 @@ npm run build --prefix apps/web
 cargo run --release
 ```
 
-Open http://localhost:8787, then set your start capital and trial start in Settings.
+This keeps its data in `data/`, which Git ignores. Don't run it and Docker at the same time.
 
-The app only accepts connections from the computer it runs on. Your trades and screenshots are stored in `data/traders-helper.db`, which Git ignores. To back up, stop the app and copy that file.
+To move that data into Docker, stop the app, then run:
+
+```sh
+docker compose run --rm -u 0 --cap-add CHOWN --cap-add DAC_OVERRIDE -v ./data:/old:ro app \
+  sh -c "cp /old/* /data/ && chown trader:trader /data/*"
+```
+
+It replaces what the Docker app has saved.
 
 | Variable | Default | Use |
 | --- | --- | --- |
 | `PORT` | `8787` | Port to listen on |
+| `BIND_ADDRESS` | `127.0.0.1` | Address to listen on. The Docker image sets it |
 | `DATA_DIR` | `data` | Folder for the data file |
 | `WEB_DIR` | `apps/web/dist` | Built web app |
 | `NEWS_URL` | GDELT's search address | News service, for testing |
@@ -90,7 +122,7 @@ You need an app from [Alice Blue's developer portal](https://a3.aliceblueonline.
 
 Log in once each trading day. While the app is open, it saves one-minute candles for Nifty, Bank Nifty, the 50 Nifty stocks and the Bank Nifty heavyweights, plus a Nifty option chain every minute the market is open. Missed candles are filled in later. Missed option chains can't be.
 
-The app code, API secret and day's session are in `data/alice-blue.json`, which Git ignores. Never share that file. The app reads market data, and has no code to place a new order. The only order it can change is described under Auto exits.
+The app code, API secret and day's session are in `alice-blue.json` in the data folder. They are never in the Docker image or in Git. Never share that file. The app reads market data, and has no code to place a new order. The only order it can change is described under Auto exits.
 
 ## Layout
 

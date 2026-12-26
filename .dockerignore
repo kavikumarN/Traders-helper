@@ -1,0 +1,10 @@
+# Only the source goes into the image. Trades and the Alice Blue secret in data/ never do.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!apps
+**/node_modules
+**/dist
+**/data
+**/.env*
