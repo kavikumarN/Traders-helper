@@ -445,7 +445,10 @@ async fn options_are_live_or_absent() {
     // Monday buys next week's expiry.
     let (status, chain) = call(&app, "GET", "/api/options", Value::Null).await;
     assert_eq!((status, chain["expiry"].clone(), chain["expiry_ok"].clone()), (StatusCode::OK, json!("2027-01-05"), json!(true)), "{chain}");
-    assert_eq!((chain["atm"].clone(), chain["strikes"].as_array().unwrap().len()), (json!(26000), 21));
+    // ATM is the strike nearest to Nifty itself, though the options here are priced around 26000.
+    let (_, smc) = call(&app, "GET", "/api/smc?minutes=5", Value::Null).await;
+    let nearest = (smc["last"].as_i64().unwrap() + 25_00) / 50_00 * 50;
+    assert_eq!((chain["atm"].clone(), chain["strikes"].as_array().unwrap().len()), (json!(nearest), 21));
     let atm = &chain["strikes"][10];
     assert_eq!((atm["ce"]["last"].clone(), atm["ce"]["buildup"].clone()), (json!(130_00), json!("long_buildup")));
     assert!((atm["ce"]["delta"].as_f64().unwrap() - 0.5).abs() < 0.02, "{atm}");

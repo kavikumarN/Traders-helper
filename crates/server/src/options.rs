@@ -15,6 +15,8 @@ use crate::{
     feed::{NIFTY_INDEX, market_open},
 };
 
+const SPOT_AGE: Duration = Duration::minutes(5);
+
 #[derive(Deserialize)]
 pub struct Wanted {
     expiry: Option<NaiveDate>,
@@ -63,6 +65,9 @@ pub async fn view(State(app): State<App>, Query(wanted): Query<Wanted>) -> Resul
     } else {
         app.feed.last_candle(NIFTY_INDEX).map_or(fetched_at, |at| at + Duration::minutes(1))
     };
+    // The last closed minute, unless candles have stopped arriving.
+    let candles = app.with(move |s| s.minutes(NIFTY_INDEX, as_of - SPOT_AGE, as_of)).await?;
+    let spot = candles.last().map(|c| c.close);
     let prices: Vec<StrikePrices> = strikes.iter().map(prices).collect();
     Ok(Json(View {
         as_of,
@@ -72,7 +77,7 @@ pub async fn view(State(app): State<App>, Query(wanted): Query<Wanted>) -> Resul
         lot_size: settings.lot_size,
         delta_atm: settings.delta_atm,
         delta_itm1: settings.delta_itm1,
-        chain: chain_view(&prices, as_of, expiry.and_hms_opt(15, 30, 0).expect("valid time")),
+        chain: chain_view(&prices, spot, as_of, expiry.and_hms_opt(15, 30, 0).expect("valid time")),
     }))
 }
 

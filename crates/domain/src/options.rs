@@ -146,8 +146,14 @@ fn view(option: &OptionPrice, call: bool, strike: i64, forward: Option<f64>, yea
     }
 }
 
-/// `strikes` must be in order. `now` is when the prices were true, and `expiry` when trading ends.
-pub fn chain_view(strikes: &[StrikePrices], now: NaiveDateTime, expiry: NaiveDateTime) -> ChainView {
+/// `strikes` must be in order. `spot` picks the ATM strike, as in the rule checker: the forward can sit
+/// a strike higher when expiry is days away. `now` is when the prices were true, and `expiry` when trading ends.
+pub fn chain_view(
+    strikes: &[StrikePrices],
+    spot: Option<Paise>,
+    now: NaiveDateTime,
+    expiry: NaiveDateTime,
+) -> ChainView {
     let years = (expiry - now).num_minutes() as f64 / MINUTES_PER_YEAR;
     // Calls and puts are closest in price at the forward, where both trade the most.
     let middle = strikes
@@ -155,7 +161,10 @@ pub fn chain_view(strikes: &[StrikePrices], now: NaiveDateTime, expiry: NaiveDat
         .filter(|s| s.ce.last > 0 && s.pe.last > 0)
         .min_by_key(|s| (s.ce.last - s.pe.last).abs());
     let forward = middle.map(|s| s.strike * 100 + s.ce.last - s.pe.last);
-    let atm = forward.and_then(|f| strikes.iter().map(|s| s.strike).min_by_key(|k| (k * 100 - f).abs()));
+    let nearest = |level: Paise| {
+        strikes.iter().map(|s| s.strike).min_by_key(|k| ((k * 100 - level).abs(), std::cmp::Reverse(*k)))
+    };
+    let atm = spot.or(forward).and_then(nearest);
     let total = |side: fn(&StrikePrices) -> i64| strikes.iter().map(side).sum::<i64>();
     let (calls, puts) = (total(|s| s.ce.oi), total(|s| s.pe.oi));
     let paid_at = |level: i64| -> i64 {

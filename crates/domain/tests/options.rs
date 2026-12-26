@@ -10,7 +10,7 @@ fn close(value: Option<f64>, wanted: f64, within: f64) {
 
 fn chain(strikes: &[StrikePrices]) -> ChainView {
     let at = |t: &str| t.parse().unwrap();
-    chain_view(strikes, at("2026-12-29T15:30:00"), at("2027-01-05T15:30:00"))
+    chain_view(strikes, None, at("2026-12-29T15:30:00"), at("2027-01-05T15:30:00"))
 }
 
 /// At the money with 7 days left, 12% volatility prices each option at 172.37, with a delta of 0.503
@@ -60,4 +60,18 @@ fn the_whole_chain_is_summed_up() {
     assert_eq!(view.put_call_ratio, Some(0.8));
     // Paid out: 50*300 + 100*100 = 25,000 at 25,950; 50*100 + 50*100 = 10,000 at 26,000; 100*100 + 50*200 = 20,000 at 26,050.
     assert_eq!(view.max_pain, Some(26000));
+}
+
+#[test]
+fn the_atm_strike_follows_spot_like_the_rule_checker() {
+    let at = |t: &str| t.parse().unwrap();
+    let strikes = [
+        StrikePrices { strike: 26000, ce: price(200_00, 10), pe: price(160_00, 10) },
+        StrikePrices { strike: 26050, ce: price(170_00, 10), pe: price(180_00, 10) },
+    ];
+    let view = |spot| chain_view(&strikes, spot, at("2026-12-28T11:00:00"), at("2027-01-05T15:30:00"));
+    assert_eq!((view(None).forward, view(None).atm), (Some(26040_00), Some(26050)));
+    assert_eq!(view(Some(26005_00)).atm, Some(26000));
+    // Halfway goes up, as it does in the rule checker.
+    assert_eq!(view(Some(26025_00)).atm, Some(26050));
 }
