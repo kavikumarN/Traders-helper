@@ -6,7 +6,7 @@ use axum::{
 use chrono::NaiveDateTime;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use server::{App, Store, router};
+use server::{App, NewsFeed, Store, router};
 use tower::ServiceExt;
 
 /// Monday 28 December 2026, 11:30 IST.
@@ -15,7 +15,12 @@ fn clock() -> NaiveDateTime {
 }
 
 fn app() -> Router {
-    router(App::new(Store::in_memory().unwrap(), clock), None)
+    // Nothing listens here, so a test can't reach the real news service by mistake.
+    app_with_news("http://127.0.0.1:1")
+}
+
+fn app_with_news(url: &str) -> Router {
+    router(App::new(Store::in_memory().unwrap(), NewsFeed::new(url, std::time::Duration::ZERO).unwrap(), clock), None)
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -167,4 +172,70 @@ async fn other_websites_are_refused() {
         let (status, _) = send(&app, request.body(Body::empty()).unwrap()).await;
         assert_eq!(status, expected, "{host} {origin:?}");
     }
+}
+
+#[tokio::test]
+async fn sample_prices_are_labelled_and_agree_with_the_chart() {
+    let app = app();
+    let (_, list) = call(&app, "GET", "/api/stocks", Value::Null).await;
+    assert_eq!(list["source"], "sample");
+    assert_eq!(list["quotes"].as_array().unwrap().len(), 15);
+    let quote = list["quotes"].as_array().unwrap().iter().find(|q| q["symbol"] == "M&M").unwrap();
+    for interval in ["5m", "1d"] {
+        let (_, chart) = call(&app, "GET", &format!("/api/stocks/M%26M/chart?interval={interval}"), Value::Null).await;
+        assert_eq!(chart["source"], "sample");
+        let candles = chart["candles"].as_array().unwrap();
+        // The clock says Monday, so the last finished session is Friday.
+        assert!(candles.last().unwrap()["time"].as_str().unwrap().starts_with("2026-12-25T"));
+        assert_eq!(candles.last().unwrap()["close"], quote["last"]);
+        assert!(candles.iter().all(|c| {
+            let of = |k: &str| c[k].as_i64().unwrap();
+            of("low") <= of("open").min(of("close")) && of("high") >= of("open").max(of("close"))
+        }));
+        assert_eq!(chart["ema50"].as_array().unwrap().len(), candles.len());
+        assert_eq!(chart["vwap"].is_null(), interval == "1d");
+    }
+    assert_eq!(call(&app, "GET", "/api/stocks/NOPE/chart?interval=1d", Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+/// On a free port: refuses once, serves one canned reply, then refuses again.
+async fn fake_news(reply: Value) -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let service = Router::new().fallback(async move || {
+        match CALLS.fetch_add(1, Ordering::SeqCst) {
+            1 => (StatusCode::OK, reply.to_string()),
+            _ => (StatusCode::TOO_MANY_REQUESTS, "slow down".into()),
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn news_is_retried_cleaned_and_cached() {
+    let article = |title: &str, url: &str| json!({"title": title, "url": url, "domain": "example.in", "seendate": "20261228T041500Z"});
+    let url = fake_news(json!({"articles": [
+        article("Infosys  wins a contract", "https://example.in/1"),
+        article("INFOSYS WINS A CONTRACT", "https://example.in/2"),
+        article("Infosys link", "javascript:alert(1)"),
+        article("Something else", "https://example.in/3"),
+    ]}))
+    .await;
+    let app = app_with_news(&url);
+    let (status, first) = call(&app, "GET", "/api/stocks/INFY/news", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["articles"].as_array().unwrap().len(), 1);
+    assert_eq!(first["articles"][0]["title"], "Infosys wins a contract");
+    // The fake service now fails, so this answer can only come from the cache.
+    let (_, second) = call(&app, "GET", "/api/stocks/INFY/news", Value::Null).await;
+    assert_eq!((second["articles"].clone(), second["stale"].clone()), (first["articles"].clone(), json!(false)));
+}
+
+#[tokio::test]
+async fn a_news_failure_is_reported_plainly() {
+    let (status, body) = call(&app(), "GET", "/api/stocks/INFY/news", Value::Null).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_GATEWAY, Some("upstream")));
 }

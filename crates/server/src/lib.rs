@@ -2,6 +2,8 @@
 //! from this computer's own browser: see `local_only`.
 
 mod error;
+mod market;
+mod news;
 mod store;
 
 use std::{
@@ -13,7 +15,7 @@ use std::{
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -32,6 +34,7 @@ use tower_http::{
 };
 
 pub use error::AppError;
+pub use news::{GDELT, GDELT_GAP, NewsFeed};
 pub use store::Store;
 
 const MAX_SCREENSHOT: usize = 8 * 1024 * 1024;
@@ -39,6 +42,7 @@ const MAX_SCREENSHOT: usize = 8 * 1024 * 1024;
 #[derive(Clone)]
 pub struct App {
     store: Arc<Mutex<Store>>,
+    news: NewsFeed,
     clock: fn() -> NaiveDateTime,
 }
 
@@ -49,8 +53,8 @@ pub fn ist_now() -> NaiveDateTime {
 }
 
 impl App {
-    pub fn new(store: Store, clock: fn() -> NaiveDateTime) -> Self {
-        Self { store: Arc::new(Mutex::new(store)), clock }
+    pub fn new(store: Store, news: NewsFeed, clock: fn() -> NaiveDateTime) -> Self {
+        Self { store: Arc::new(Mutex::new(store)), news, clock }
     }
 
     /// Runs database work off the async threads.
@@ -82,6 +86,9 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/settings", get(get_settings).put(put_settings))
         .route("/cash-flows", get(list_cash_flows).post(create_cash_flow))
         .route("/cash-flows/{id}", delete(delete_cash_flow))
+        .route("/stocks", get(list_stocks))
+        .route("/stocks/{symbol}/chart", get(stock_chart))
+        .route("/stocks/{symbol}/news", get(stock_news))
         .fallback(async || AppError::NotFound)
         .with_state(app);
     let mut router = Router::new().nest("/api", api);
@@ -116,7 +123,11 @@ async fn local_only(request: Request, next: Next) -> Response {
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'"),
+        // The hash allows the one style the chart library adds, for its TradingView credit link.
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; \
+             style-src 'self' 'sha256-3pRED1tOXas1FXFoPb9TGCjmYe9XQsmO9OV23khV2nY='",
+        ),
     );
     response
 }
@@ -384,4 +395,27 @@ async fn create_cash_flow(State(app): State<App>, Json(flow): Json<CashFlow>) ->
 async fn delete_cash_flow(State(app): State<App>, Path(id): Path<String>) -> Result<StatusCode, AppError> {
     app.with(move |store| store.delete_cash_flow(&id)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_stocks(State(app): State<App>) -> Json<market::Quotes> {
+    Json(market::quotes((app.clock)()))
+}
+
+#[derive(Deserialize)]
+struct ChartQuery {
+    interval: market::Interval,
+}
+
+async fn stock_chart(
+    State(app): State<App>,
+    Path(symbol): Path<String>,
+    Query(query): Query<ChartQuery>,
+) -> Result<Json<market::Chart>, AppError> {
+    let stock = market::find(&symbol).ok_or(AppError::NotFound)?;
+    Ok(Json(market::chart(stock, query.interval, (app.clock)())))
+}
+
+async fn stock_news(State(app): State<App>, Path(symbol): Path<String>) -> Result<Json<news::News>, AppError> {
+    let stock = market::find(&symbol).ok_or(AppError::NotFound)?;
+    Ok(Json(app.news.for_stock(stock).await?))
 }

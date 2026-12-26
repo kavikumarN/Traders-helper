@@ -3,11 +3,13 @@
 //! Money and prices are integers in paise. Times are IST wall-clock times.
 
 mod limits;
+mod market;
 mod model;
 mod review;
 mod validate;
 
 pub use limits::*;
+pub use market::*;
 pub use model::*;
 pub use review::*;
 pub use validate::*;

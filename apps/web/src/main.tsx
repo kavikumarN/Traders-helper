@@ -1,33 +1,59 @@
-import { StrictMode, useState } from "react";
+import { type FormEvent, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type Trade, api } from "./api";
+import { type Quote, type Trade, api, market } from "./api";
+import { type Command, TABS, type Tab, readCommand } from "./commands";
 import { Dashboard } from "./Dashboard";
 import { SettingsPage } from "./SettingsPage";
+import { Stocks } from "./Stocks";
 import "./styles.css";
 import { TradeForm } from "./TradeForm";
 import { TradeLog } from "./TradeLog";
-import { Problem, useLoad } from "./ui";
-
-const TABS = { dashboard: "Dashboard", log: "Trade log", settings: "Settings" };
-type Tab = keyof typeof TABS;
+import { Problem, isTyping, useLoad } from "./ui";
 
 function App() {
   const [tab, setTab] = useState<Tab>("dashboard");
+  const [symbol, setSymbol] = useState("HDFCBANK");
   // null = a new trade; undefined = the form is closed.
   const [editing, setEditing] = useState<Trade | null>();
-  const show = (next: Tab) => {
+  const { data: quotes, error } = useLoad(market.quotes);
+
+  const run = (command: Command) => {
+    if ("newTrade" in command) return setEditing(null);
     setEditing(undefined);
-    setTab(next);
+    if ("stock" in command) setSymbol(command.stock);
+    setTab("stock" in command ? "stocks" : command.tab);
   };
+
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      // An open form may hold unsaved work, so shortcuts stay off until it's closed.
+      if (isTyping(event) || editing !== undefined) return;
+      const target = TABS[Number(event.key) - 1];
+      if (target) run({ tab: target.tab });
+      else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        run({ newTrade: true });
+      }
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  });
+
   const pages = { onLog: () => setEditing(null), onOpen: setEditing };
   return (
     <>
       <header>
-        <b>Traders Helper</b>
+        <b>TRADERS HELPER</b>
+        <CommandBar stocks={quotes?.quotes ?? []} onRun={run} />
         <nav>
-          {(Object.entries(TABS) as [Tab, string][]).map(([key, label]) => (
-            <button key={key} type="button" aria-current={key === tab ? "page" : undefined} onClick={() => show(key)}>
-              {label}
+          {TABS.map((t, i) => (
+            <button
+              key={t.tab}
+              type="button"
+              aria-current={t.tab === tab ? "page" : undefined}
+              onClick={() => run({ tab: t.tab })}
+            >
+              <kbd>{i + 1}</kbd> {t.label}
             </button>
           ))}
         </nav>
@@ -37,13 +63,75 @@ function App() {
           <Editor trade={editing ?? undefined} onDone={() => setEditing(undefined)} />
         ) : tab === "dashboard" ? (
           <Dashboard {...pages} />
+        ) : tab === "stocks" ? (
+          <Stocks quotes={quotes} error={error} symbol={symbol} onSelect={setSymbol} />
         ) : tab === "log" ? (
           <TradeLog {...pages} />
         ) : (
           <SettingsPage />
         )}
       </main>
+      <footer>
+        <kbd>/</kbd> command <kbd>1</kbd>–<kbd>4</kbd> screens <kbd>N</kbd> new trade <kbd>↑</kbd> <kbd>↓</kbd> change stock
+      </footer>
     </>
+  );
+}
+
+function CommandBar({ stocks, onRun }: { stocks: Quote[]; onRun: (command: Command) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState("");
+  const [unknown, setUnknown] = useState(false);
+
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (event.key !== "/" || isTyping(event)) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, []);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const command = readCommand(text, stocks);
+    setUnknown(!command);
+    if (!command) return;
+    setText("");
+    input.current?.blur();
+    onRun(command);
+  }
+
+  return (
+    <form className="command" onSubmit={submit}>
+      <input
+        ref={input}
+        value={text}
+        list="commands"
+        placeholder="Stock or screen, then Enter"
+        aria-label="Command: type a stock or a screen name"
+        aria-invalid={unknown}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => {
+          setText(e.target.value);
+          setUnknown(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          setText("");
+          setUnknown(false);
+          input.current?.blur();
+        }}
+      />
+      <datalist id="commands">
+        {TABS.map((t) => <option key={t.word} value={t.word}>{t.label}</option>)}
+        <option value="NEW">Log a trade</option>
+        {stocks.map((s) => <option key={s.symbol} value={s.symbol}>{s.name}</option>)}
+      </datalist>
+      {unknown && <span className="bad" role="alert">Not found</span>}
+    </form>
   );
 }
 

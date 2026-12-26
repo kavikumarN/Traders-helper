@@ -181,3 +181,57 @@ export const api = {
   addCashFlow: (flow: CashFlow) => request<void>("POST", "/cash-flows", flow),
   deleteCashFlow: (id: string) => request<void>("DELETE", `/cash-flows/${id}`),
 };
+
+/** Anything other than live prices must be labelled wherever it's shown. */
+export type Source = "sample";
+export type Interval = "5m" | "1d";
+
+export interface Quote {
+  symbol: string;
+  name: string;
+  indices: ("NIFTY" | "BANKNIFTY")[];
+  time: string;
+  last: number;
+  previous_close: number;
+  open: number;
+  high: number;
+  low: number;
+  volume: number;
+  vwap: number | null;
+  year_high: number;
+  year_low: number;
+}
+
+export interface Candle {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export type Line = (number | null)[];
+
+export interface Chart {
+  source: Source;
+  candles: Candle[];
+  ema9: Line;
+  ema21: Line;
+  ema50: Line;
+  vwap: Line | null;
+}
+
+export interface News {
+  articles: { title: string; url: string; site: string; seen_at: string }[];
+  fetched_at: string;
+  stale: boolean;
+}
+
+const stock = (symbol: string) => `/stocks/${encodeURIComponent(symbol)}`;
+
+export const market = {
+  quotes: () => request<{ source: Source; quotes: Quote[] }>("GET", "/stocks"),
+  chart: (symbol: string, interval: Interval) => request<Chart>("GET", `${stock(symbol)}/chart?interval=${interval}`),
+  news: (symbol: string) => request<News>("GET", `${stock(symbol)}/news`),
+};

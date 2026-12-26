@@ -70,3 +70,12 @@ export function Choice<T extends string>(props: {
 export function tone(value: number | null): string {
   return value === null || value === 0 ? "" : value > 0 ? "good" : "bad";
 }
+
+/** True when a key press belongs to a form field, so shortcuts should leave it alone. */
+export function isTyping(event: KeyboardEvent): boolean {
+  const target = event.target;
+  return (
+    event.ctrlKey || event.metaKey || event.altKey ||
+    (target instanceof HTMLElement && target.matches("input, select, textarea"))
+  );
+}

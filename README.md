@@ -2,7 +2,16 @@
 
 A local app that helps one trader follow their own NIFTY option rules and measure the results. It places no orders and gives no investment advice.
 
-**Working now (step 1 of 8):** trade log, risk limits and dashboard. There is no live market data yet.
+**Working now:** trade log, risk limits, dashboard and stock pages. There is no live market data yet: every price, volume and chart is made up and labelled as a sample.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `/` | Type a stock or screen name, then Enter |
+| `1` to `4` | Dashboard, Stocks, Trade log, Settings |
+| `N` | Log a trade |
+| `↑` `↓` | Change stock on the Stocks screen |
 
 ## Run it
 
@@ -23,6 +32,7 @@ The app only accepts connections from the computer it runs on. Your trades and s
 | `PORT` | `8787` | Port to listen on |
 | `DATA_DIR` | `data` | Folder for the data file |
 | `WEB_DIR` | `apps/web/dist` | Built web app |
+| `NEWS_URL` | GDELT's search address | News service, for testing |
 
 ## Layout
 
@@ -42,3 +52,9 @@ npm test --prefix apps/web
 ```
 
 Money and prices are whole paise in the code, the API and the database. Times are India time.
+
+## Data and credits
+
+- **News:** headlines and links come from the [GDELT Project](https://www.gdeltproject.org/), which is free for any use with credit. Opening a stock sends that company's name to GDELT. It's a shared service that is often busy, so the app keeps headlines for 15 minutes and retries when it's refused.
+- **Charts:** [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts), Apache License 2.0, copyright TradingView, Inc. Keep the TradingView link on the chart.
+- **NSE website:** the app doesn't collect data from it, because its [terms](https://www.nseindia.in/static/nse-terms-of-use) forbid automated collection.

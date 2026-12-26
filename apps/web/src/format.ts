@@ -76,3 +76,27 @@ export function suggestedExpiry(day: string): string {
   d.setUTCDate(d.getUTCDate() + ahead);
   return d.toISOString().slice(0, 10);
 }
+
+export function percent(value: number): string {
+  const text = Math.abs(value).toFixed(2);
+  if (Number(text) === 0) return "0.00%";
+  return `${value < 0 ? MINUS : "+"}${text}%`;
+}
+
+export function signedPrice(paise: number): string {
+  return `${paise < 0 ? MINUS : paise > 0 ? "+" : ""}${price(Math.abs(paise))}`;
+}
+
+/** Share counts in lakh and crore. */
+export function shares(count: number): string {
+  if (count >= 1_00_00_000) return `${(count / 1_00_00_000).toFixed(2)} Cr`;
+  if (count >= 1_00_000) return `${(count / 1_00_000).toFixed(2)} L`;
+  return rupeeFormat.format(count);
+}
+
+export function ago(utc: string, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((now - Date.parse(utc)) / 60_000));
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / (24 * 60))}d ago`;
+}
