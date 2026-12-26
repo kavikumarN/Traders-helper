@@ -22,7 +22,7 @@ fn app() -> Router {
 }
 
 fn app_with_news(url: &str) -> Router {
-    router(build(url, "http://127.0.0.1:1", clock), None)
+    router(build(url, "http://127.0.0.1:1", clock), None, None)
 }
 
 fn build(news: &str, alice: &str, clock: fn() -> NaiveDateTime) -> App {
@@ -210,6 +210,25 @@ async fn other_websites_are_refused() {
         let (status, _) = send(&app, request.body(Body::empty()).unwrap()).await;
         assert_eq!(status, expected, "{host} {origin:?}");
     }
+    // On a server, one private address works too, but only over HTTPS and only for its own pages.
+    let served = router(build("http://127.0.0.1:1", "http://127.0.0.1:1", clock), None, Some("app.example.ts.net".into()));
+    for (host, origin, expected) in [
+        ("app.example.ts.net", None, StatusCode::OK),
+        ("app.example.ts.net", Some("https://app.example.ts.net"), StatusCode::OK),
+        ("app.example.ts.net", Some("http://app.example.ts.net"), StatusCode::FORBIDDEN),
+        ("app.example.ts.net", Some("http://localhost:8787"), StatusCode::FORBIDDEN),
+        ("app.example.ts.net", Some("https://other.example.ts.net"), StatusCode::FORBIDDEN),
+        ("app.example.ts.net.evil.example", None, StatusCode::FORBIDDEN),
+        ("203.0.113.7", None, StatusCode::FORBIDDEN),
+        ("localhost:8787", Some("https://app.example.ts.net"), StatusCode::FORBIDDEN),
+        ("localhost:8787", None, StatusCode::OK),
+    ] {
+        let mut request = Request::get("/api/trades").header("host", host);
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        assert_eq!(send(&served, request.body(Body::empty()).unwrap()).await.0, expected, "{host} {origin:?}");
+    }
     // A link on another website can open the app, but can't start a login or any other API call.
     let from_elsewhere = |path: &str| {
         let request = Request::get(path).header("host", "localhost:8787").header("sec-fetch-site", "cross-site");
@@ -319,7 +338,7 @@ async fn log_in(app: &Router) {
 async fn a_login_brings_real_prices_and_never_reveals_the_secret() {
     let url = broker::start().await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     let (_, status) = call(&app, "GET", "/api/alice-blue", Value::Null).await;
     assert_eq!(status["client_id"], "AB1234", "{status}");
@@ -352,7 +371,7 @@ async fn a_login_brings_real_prices_and_never_reveals_the_secret() {
 #[tokio::test]
 async fn sample_prices_stop_once_alice_blue_is_set_up() {
     let url = broker::start().await;
-    let app = router(build("http://127.0.0.1:1", &url, clock), None);
+    let app = router(build("http://127.0.0.1:1", &url, clock), None, None);
     // Nobody pressed Log in here, so a link from another website can't start a session.
     call(&app, "PUT", "/api/alice-blue", json!({"app_code": "CODE1", "api_secret": "SECRET1"})).await;
     call(&app, "GET", "/api/alice-blue/callback?authCode=AUTH1&userId=AB1234", Value::Null).await;
@@ -395,7 +414,7 @@ async fn upload(app: &Router, file: String) -> (StatusCode, Value) {
 async fn the_chart_check_passes_only_when_a_file_agrees() {
     let url = broker::start().await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     assert_eq!(upload(&app, "time".into()).await.0, StatusCode::BAD_REQUEST, "samples can't be matched");
     log_in(&app).await;
     tick(&state).await;
@@ -432,7 +451,7 @@ async fn the_decision_waits_and_says_why() {
 
     let url = broker::start().await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     tick(&state).await;
     let levels = json!({"resistance": 27000_00, "support": 25000_00});
@@ -470,7 +489,7 @@ async fn options_are_live_or_absent() {
 
     let url = broker::start().await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     tick(&state).await;
     // Monday buys next week's expiry.
@@ -492,7 +511,7 @@ async fn options_are_live_or_absent() {
 async fn smc_uses_closed_candles_and_labels_the_rest_as_forming() {
     let url = broker::start().await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     tick(&state).await;
     // It's 11:30, so the last closed 15-minute candle began at 11:15.
@@ -511,7 +530,7 @@ async fn smc_uses_closed_candles_and_labels_the_rest_as_forming() {
 async fn the_review_covers_logged_trades_and_keeps_decisions() {
     let url = broker::start().await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     tick(&state).await;
     call(&app, "POST", "/api/trades", trade(1, "10:00", Some(("10:20", 16000)))).await;
@@ -537,7 +556,7 @@ async fn with_open_trade(switches: Value) -> (App, Router, broker::SharedDesk) {
     }
     let url = broker::start_with(desk.clone()).await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     tick(&state).await;
     assert_eq!(call(&app, "POST", "/api/trades", trade(1, "11:00", None)).await.0, StatusCode::CREATED);
@@ -564,7 +583,7 @@ async fn no_order_is_touched_while_the_switches_are_off() {
     let desk = broker::SharedDesk::default();
     let url = broker::start_with(desk.clone()).await;
     let state = build("http://127.0.0.1:1", &url, clock);
-    let app = router(state.clone(), None);
+    let app = router(state.clone(), None, None);
     log_in(&app).await;
     tick(&state).await;
     let (_, view) = call(&app, "GET", "/api/exits", Value::Null).await;
@@ -734,7 +753,7 @@ async fn a_paper_trade_changed_to_live_starts_again() {
 async fn trades_survive_a_restart_of_the_app_or_the_database() {
     let database = new_database();
     let nowhere = "http://127.0.0.1:1";
-    let app = router(build_on(database.clone(), nowhere, nowhere, clock), None);
+    let app = router(build_on(database.clone(), nowhere, nowhere, clock), None, None);
     assert_eq!(call(&app, "POST", "/api/trades", trade(1, "11:00", None)).await.0, StatusCode::CREATED);
     let before = call(&app, "GET", "/api/trades", Value::Null).await.1;
 
@@ -747,6 +766,6 @@ async fn trades_survive_a_restart_of_the_app_or_the_database() {
     });
     assert_eq!(call(&app, "GET", "/api/trades", Value::Null).await, (StatusCode::OK, before.clone()));
 
-    let restarted = router(build_on(database, nowhere, nowhere, clock), None);
+    let restarted = router(build_on(database, nowhere, nowhere, clock), None, None);
     assert_eq!(call(&restarted, "GET", "/api/trades", Value::Null).await.1, before);
 }

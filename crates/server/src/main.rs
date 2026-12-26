@@ -56,12 +56,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         tracing::warn!("the web app isn't built, so only the API is available");
     }
 
+    let private_host = env::var("PRIVATE_HOST").ok().filter(|h| !h.is_empty());
+    if let Some(host) = &private_host {
+        tracing::info!("also opens at https://{host}");
+    }
+
     // Loopback only: the app has no login and holds private trading records. The Docker image listens on
     // all of the container's addresses, and compose.yaml publishes the port on the computer's loopback.
     let address = env::var("BIND_ADDRESS").map_or(Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)), |a| a.parse())?;
     let listener = tokio::net::TcpListener::bind((address, port)).await?;
     tracing::info!("open http://localhost:{port}");
-    axum::serve(listener, router(app, web_dir))
+    axum::serve(listener, router(app, web_dir, private_host))
         .with_graceful_shutdown(async {
             if let Err(error) = tokio::signal::ctrl_c().await {
                 tracing::error!(%error, "can't listen for Ctrl+C");

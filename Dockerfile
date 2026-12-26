@@ -11,6 +11,7 @@ FROM rust:1.100-slim-trixie AS server
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+ARG CARGO_BUILD_JOBS=default
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/app/target \
     cargo build --release --locked -p server && cp target/release/traders-helper /usr/local/bin/
 

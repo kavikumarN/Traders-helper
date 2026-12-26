@@ -2,13 +2,18 @@ name: traders-helper
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      # A machine with little memory compiles one file at a time. See deploy/setup.sh.
+      args: { CARGO_BUILD_JOBS: "${CARGO_BUILD_JOBS:-default}" }
     image: traders-helper
     ports:
       # Keep 127.0.0.1. Without it, anyone on your network could open the app, which has no login.
       - "127.0.0.1:8787:8787"
     environment:
       DATABASE_URL: host=/var/run/postgresql user=trader dbname=traders_helper
+      # On a server, deploy/setup.sh puts the private address here, through the .env file.
+      PRIVATE_HOST: ${PRIVATE_HOST:-}
     volumes:
       # The Alice Blue login. It isn't in the database, so a database backup doesn't hold the secret.
       - login:/data

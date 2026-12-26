@@ -80,7 +80,7 @@ The first build takes several minutes. Open http://localhost:8787, then set your
 
 The app starts again with Docker unless you stopped it. It works only while the computer is awake, so turn off sleep during market hours. Its times are always India time, whatever the computer is set to.
 
-**Access** is limited to the computer it runs on. Keep `127.0.0.1` in `compose.yaml`, because the app has no login of its own.
+**Access** is limited to the computer it runs on. Keep `127.0.0.1` in `compose.yaml`, because the app has no login of its own. To open it from your phone too, follow the next section.
 
 **Your data** is in Postgres, which the same command starts. Only the app can reach it: the database has no network connection, so it needs no password. Data is kept in Docker volumes through restarts and updates. `docker compose down -v` deletes them for good.
 
@@ -115,13 +115,68 @@ After a restore, check the two switches on the Auto exits screen, because they g
 | `DATABASE_URL` | None, and it's required | Postgres address |
 | `DATA_DIR` | `data` | Folder for the Alice Blue login |
 | `WEB_DIR` | `apps/web/dist` | Built web app |
+| `PRIVATE_HOST` | None | One more name the app may be opened under, over `https` only. `deploy/setup.sh` sets it |
 | `NEWS_URL` | GDELT's search address | News service, for testing |
+
+## Run it on your Oracle machine
+
+This hosts the app on a Linux machine you already have, and opens it in a normal browser at a private `https` address. It needs Ubuntu 22.04 or newer, or Oracle Linux 8 or 9, on Arm, Intel or AMD, with 1 GB of memory and 12 GB of free disk.
+
+Strangers can't reach the address at all. It exists only inside your own [Tailscale](https://tailscale.com/pricing) network, which is free for personal use, so each phone or laptop needs the Tailscale app, signed in to your account. The app can change real exit orders, so it has no public address that others could try to break into.
+
+1. Install Tailscale on your phone and sign in.
+2. Connect to the machine the way you usually do, and paste this line:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/kavikumarN/traders-helper/main/deploy/setup.sh | sudo bash
+   ```
+
+3. Open each link it prints. The first signs the machine in to Tailscale. The second allows `https`.
+4. When it finishes, it prints the app's address, the redirect URL and the IP address. Enter the last two in [Alice Blue's developer portal](https://a3.aliceblueonline.com/), then follow [Connect Alice Blue](#connect-alice-blue).
+5. On [Tailscale's Machines page](https://login.tailscale.com/admin/machines), open the menu of this machine and choose **Disable key expiry**. Otherwise the address stops working after 180 days.
+
+[The script](deploy/setup.sh) checks the machine first, and stops with the reason if something doesn't fit. It installs only what is missing, opens no port, and leaves your firewall rules, containers and other programs alone. The first build takes from 10 minutes to over an hour, and carries on if you lose signal.
+
+To update the app later, paste the same line again. After the first setup, you can also reach the machine's command line from a browser: on the Machines page, open its menu and choose **SSH to machine**.
+
+### The fixed IP address
+
+Alice Blue accepts orders only from the IP address registered in its portal. It has no published rule for or against cloud addresses, so the first real exit change is the proof.
+
+An Oracle machine keeps its public IP address when it stops and starts, but loses it if the machine is deleted. A reserved address survives that. Oracle [can't turn the current address into a reserved one](https://docs.oracle.com/en-us/iaas/Content/Network/Tasks/managingpublicIPs.htm), so **reserving means a new address**. The current one is fine if you plan to keep the machine. To reserve one, do it before you register it:
+
+1. In the Oracle console, open the instance, then **Networking**, its VNIC and **IP administration**.
+2. In the menu of the private IP, choose **Edit**, then **No public IP**, and save.
+3. Choose **Edit** again, then **Reserved public IP** and **Create new**, and save.
+
+After any change of address, update Alice Blue's portal and log in again in this app.
+
+### If the machine is on Oracle's free tier
+
+- **Oracle can stop a free machine that looks idle.** On Arm, that means low processor, network and memory use, all under 20% for 7 days. This app is light, so watch for Oracle's email. Your backup is what protects your data.
+- **Your exit order at Alice Blue stays as it was** if the machine stops. Only the automatic changes stop.
+
+### Copy a backup off the machine every day
+
+Oracle's free tier includes 20 GB of storage.
+
+1. In the Oracle console, open **Storage**, then **Buckets**, and create a private bucket.
+2. In the bucket, under **Management**, create a **pre-authenticated request**. Choose **Bucket** and **Permit object writes**, and set an expiry date years away. Copy its URL, which is shown only once.
+3. On the machine, run this with your URL:
+
+   ```sh
+   sudo /opt/traders-helper/deploy/backup.sh 'https://…/o/'
+   ```
+
+It backs up at once, then every day at 16:30 India time. The URL can add files but can't read or list them. Look in the bucket now and then to see that new files arrive, because uploads stop when the URL expires. The machine keeps its own copies for 7 days.
+
+To restore one on the machine, put the file at `/opt/traders-helper/traders.dump`, then follow [Back up and restore](#back-up-and-restore) from that folder, with `sudo` before each `docker` command.
 
 ## Connect Alice Blue
 
 You need an app from [Alice Blue's developer portal](https://a3.aliceblueonline.com/) and its app code and API secret.
 
-1. In the portal, set the app's redirect URL to `http://127.0.0.1:8787/api/alice-blue/callback`.
+1. In the portal, set the app's redirect URL to `http://127.0.0.1:8787/api/alice-blue/callback`. On a server, use the address that the setup script printed. Settings in this app shows the right one too.
 2. In this app, open Settings, paste the app code and API secret, and save.
 3. Press **Log in to Alice Blue**. You enter your password on Alice Blue's own page.
 
@@ -136,6 +191,7 @@ The app code, API secret and day's session are in `alice-blue.json` in the data 
 | `crates/domain` | Trading rules and limits, with no I/O |
 | `crates/server` | Local web server and Postgres storage |
 | `apps/web` | React app |
+| `deploy` | Setup and daily backup for a server |
 
 ## Develop
 
@@ -167,11 +223,11 @@ Money and prices are whole paise in the code, the API and the database. Times ar
 
 ## System design
 
-The app is one server, one database and one web page, all on your own computer. It is built for one trader, and a few choices shape everything else:
+The app is one server, one database and one web page, all on one machine: your own computer, or your Oracle machine. It is built for one trader, and a few choices shape everything else:
 
 | Choice | Reason |
 | --- | --- |
-| Runs only on your computer | Your trades, secret and orders never pass through anyone else's server |
+| Runs only on a machine of yours | Your trades and secret are kept in no one else's app |
 | Decides on closed candles only | A forming candle can still change its answer |
 | Says WAIT when anything is missing or old | A missed trade costs less than a wrong one |
 | Never places an order | You take every trade. The app can only move an exit order you already placed |
@@ -182,7 +238,7 @@ The app is one server, one database and one web page, all on your own computer. 
 ```mermaid
 flowchart TB
     you(["You, in a browser"])
-    subgraph computer["Your computer, in Docker"]
+    subgraph computer["Your computer or Oracle machine, in Docker"]
         subgraph app["app container"]
             web["Web app<br/>React"]
             server["Server<br/>Rust and Axum"]
@@ -194,7 +250,7 @@ flowchart TB
     alice["Alice Blue ANT API"]
     gdelt["GDELT news"]
 
-    you -->|"localhost:8787"| web
+    you -->|"localhost, or your<br/>private https address"| web
     web -->|"/api, JSON"| server
     server --> rules
     server <-->|"socket file"| db
@@ -364,7 +420,7 @@ erDiagram
 
 | Container | Network | Volumes |
 | --- | --- | --- |
-| `app` | Port 8787, on this computer only | `login` for the Alice Blue login, `database-socket` read-only |
+| `app` | Port 8787, on the same machine only | `login` for the Alice Blue login, `database-socket` read-only |
 | `db` | None | `database` for the data, `database-socket` |
 
 The app image is built in three stages: the web app, the server, then a small Debian image with only the results. The app waits until the database is ready, and connects again by itself if the database restarts. Docker starts both again after a crash or a reboot.
@@ -374,13 +430,14 @@ The app image is built in three stages: the web app, the server, then a small De
 | Risk | Protection |
 | --- | --- |
 | Someone else on your network opens the app | The port is published on `127.0.0.1` only |
+| A stranger opens the app on a server | It has no public address. Only devices signed in to your Tailscale account can reach it, over `https` |
 | A website in your browser calls the app | The server checks where each request came from, and refuses other sites |
 | Someone reaches the database | It has no network. Only the app shares its socket file |
 | The API secret leaks | It is only in the login volume. It is never sent to the browser, logged, built into the image or included in a database backup |
-| A flaw in the app is used against your computer | Both containers run without admin rights, and the app's file system is read-only |
+| A flaw in the app is used against the machine | Both containers run without admin rights, and the app's file system is read-only |
 | The app changes the wrong order | Off by default, one matching order only, and the position is checked before each change |
 
-Anyone who can use your computer account can open the app, because it has no login of its own. Lock the computer when you leave it.
+The app has no login of its own, so anyone holding your unlocked computer or phone can open it. Keep a screen lock on both, and two-step sign-in on the account you use for Tailscale.
 
 ### When something fails
 
@@ -389,12 +446,12 @@ Anyone who can use your computer account can open the app, because it has no log
 | Internet or Alice Blue stops | The decision becomes WAIT when candles are late, and gaps are filled later. Auto exits change nothing |
 | The day's login ends | Collection and auto exits stop, and the dashboard says so if a switch is on |
 | The database stops | Screens show an error, auto exits change nothing, and the app reconnects |
-| The computer sleeps | Nothing runs. Your order stays at Alice Blue as it was |
+| The computer sleeps, or the server stops | Nothing runs. Your order stays at Alice Blue as it was |
 | The clock falls behind | Auto exits refuse to act on a price that seems to come from the future |
 
 ### What isn't proven yet
 
-The app has been tested with made-up data and a pretend Alice Blue. Its real login, prices, order replies and match with your TradingView chart still need checking with a real account.
+The app has been tested with made-up data and a pretend Alice Blue. Its real login, prices, order replies and match with your TradingView chart still need checking with a real account. The server setup has been tested with a pretend Tailscale, not on a real Oracle machine.
 
 ## Data and credits
 

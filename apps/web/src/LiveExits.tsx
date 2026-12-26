@@ -63,7 +63,7 @@ export function LiveExits() {
             <li>You still place every trade, and its SL order, yourself. Then log the trade here with the same quantity.</li>
             <li>It works only while this app is open, logged in and online. If it stops, your last order stays as it is.</li>
             <li>At the target, your stop becomes a sell order. If the price falls back first, the stop is put back within seconds. In between, you have no stop.</li>
-            <li>Alice Blue must have this computer's fixed IP address registered, or it will refuse the changes.</li>
+            <li>Alice Blue must have the fixed IP address of the computer that runs this app registered, or it will refuse the changes.</li>
             <li>The 5-minute close beyond your Nifty stop, the 4-candle exit and the 15:10 exit are still yours to do.</li>
           </ul>
           <label className="check"><input type="checkbox" checked={ready} onChange={(e) => setReady(e.target.checked)} /> I understand, and I'm watching the first trades myself.</label>

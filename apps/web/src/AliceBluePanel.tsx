@@ -3,8 +3,8 @@ import { type AliceBlue, ApiError, api } from "./api";
 import { dateTime } from "./format";
 import { Field, Problem, messageOf, useLoad } from "./ui";
 
-/** Alice Blue needs the exact address, and its login is known to work with 127.0.0.1. */
-const RETURN_URL = `http://127.0.0.1:${location.port || "80"}/api/alice-blue/callback`;
+/** Alice Blue needs the exact address, and its login is known to work with 127.0.0.1 but not localhost. */
+const RETURN_URL = `${location.origin.replace("//localhost", "//127.0.0.1")}/api/alice-blue/callback`;
 
 export function AliceBluePanel() {
   const { data, error, reload } = useLoad(api.aliceBlue, 5_000);
@@ -51,7 +51,7 @@ export function AliceBluePanel() {
           )}
           <div className="actions">
             <button type="button" onClick={() => setEditing(true)}>Change app code or secret</button>
-            <button type="button" className="danger" onClick={() => void forget()}>Remove from this computer</button>
+            <button type="button" className="danger" onClick={() => void forget()}>Remove from this app</button>
           </div>
         </>
       )}
@@ -122,7 +122,7 @@ function Setup({ onSaved }: { onSaved: () => void }) {
         <Field label="App code" error={errors.app_code}>
           <input value={code} spellCheck={false} onChange={(e) => setCode(e.target.value)} />
         </Field>
-        <Field label="API secret" error={errors.api_secret} hint="Kept in a file on this computer only">
+        <Field label="API secret" error={errors.api_secret} hint="Kept in a file on the computer that runs this app">
           <input type="password" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
         </Field>
       </div>

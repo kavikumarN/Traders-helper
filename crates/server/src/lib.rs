@@ -1,5 +1,5 @@
 //! Local web server for one trader. It has no login, so it only accepts requests that come
-//! from this computer's own browser: see `local_only`.
+//! from this computer's own browser, or from the one private address in `PRIVATE_HOST`: see `known_address_only`.
 
 mod alice;
 mod error;
@@ -86,7 +86,8 @@ impl App {
     }
 }
 
-pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
+/// `private_host` is one more name the app may be opened under, always over HTTPS.
+pub fn router(app: App, web_dir: Option<PathBuf>, private_host: Option<String>) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .route("/dashboard", get(dashboard))
@@ -128,7 +129,7 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         let index = ServeFile::new(dir.join("index.html"));
         router = router.fallback_service(ServeDir::new(dir).fallback(index));
     }
-    router.layer(middleware::from_fn(local_only)).layer(
+    router.layer(middleware::from_fn_with_state(private_host.map(Arc::from), known_address_only)).layer(
         TraceLayer::new_for_http()
             .on_response(|response: &Response, latency: Duration, _: &tracing::Span| {
                 tracing::info!(status = response.status().as_u16(), ms = latency.as_millis() as u64, "response");
@@ -144,8 +145,8 @@ fn is_local(authority: &str) -> bool {
 
 /// Any website open in the browser can send requests to a local port. The Host check stops
 /// DNS rebinding, and the Origin check stops other sites from writing.
-async fn local_only(request: Request, next: Next) -> Response {
-    if !came_from_this_computer(request.headers()) {
+async fn known_address_only(State(private_host): State<Option<Arc<str>>>, request: Request, next: Next) -> Response {
+    if !is_known_address(request.headers(), private_host.as_deref()) {
         tracing::warn!("refused a request that did not come from this app");
         return AppError::Forbidden.into_response();
     }
@@ -171,12 +172,13 @@ async fn local_only(request: Request, next: Next) -> Response {
     response
 }
 
-fn came_from_this_computer(headers: &HeaderMap) -> bool {
-    let host_ok = headers.get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(is_local);
-    let origin_ok = headers.get(header::ORIGIN).is_none_or(|origin| {
-        origin.to_str().ok().and_then(|o| o.strip_prefix("http://")).is_some_and(is_local)
-    });
-    host_ok && origin_ok
+fn is_known_address(headers: &HeaderMap, private_host: Option<&str>) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else { return false };
+    let origin = headers.get(header::ORIGIN).map(|v| v.to_str().unwrap_or_default());
+    if private_host == Some(host) {
+        return origin.is_none_or(|o| o.strip_prefix("https://") == Some(host));
+    }
+    is_local(host) && origin.is_none_or(|o| o.strip_prefix("http://").is_some_and(is_local))
 }
 
 async fn health(State(app): State<App>) -> Result<&'static str, AppError> {
