@@ -54,7 +54,7 @@ export function RuleChecker({ openTrades }: { openTrades: Trade[] }) {
               </tr>
             ))}
             <tr>
-              <td>Index stop</td>
+              <td>Index stop, from a break of the candle</td>
               {data.sides.map((s) => <td key={s.side}>{level(s.index_stop, s.stop_points)}</td>)}
             </tr>
             <tr>
@@ -106,12 +106,14 @@ function Plan({ signal: s }: { signal: Signal }) {
         Buy only if Nifty trades {over} <b>{price(s.trigger)}</b> before {time(s.enter_before)}. Set the stop order at once.
       </p>
       <ul>
-        <li>Strike: {s.atm_strike} {s.side} (ATM) or {s.itm_strike} {s.side} (1 strike ITM), expiry {s.expiry && date(s.expiry)}</li>
+        <li>Don't chase: skip the trade once Nifty is {over} {price(s.skip_beyond)}.</li>
+        {s.strikes.map((k) => (
+          <li key={k.strike}>
+            {k.strike} {s.side} ({k.moneyness === "atm" ? "ATM" : "1 strike ITM"}), expiry {s.expiry && date(s.expiry)}: premium
+            stop about {price(k.premium_stop)} below your entry, from the delta in Settings
+          </li>
+        ))}
         <li>Nifty stop {price(s.index_stop)}, Nifty target {price(s.target)}</li>
-        <li>
-          Premium stop: about {price(s.atm_premium_stop)} below your entry at ATM, {price(s.itm_premium_stop)} for 1 strike
-          ITM. This assumes the deltas in Settings.
-        </li>
       </ul>
     </>
   );

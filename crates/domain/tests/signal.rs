@@ -61,10 +61,12 @@ fn a_complete_pullback_gives_a_ce_signal() {
 
     let s = signal(&study, "2026-12-28T11:16:00", LEVELS).unwrap();
     assert_eq!((s.side, s.trigger), (Side::Ce, study.candles[last].high));
-    // The close of 26,005 rounds to 26,000, and Monday buys next week's expiry.
-    assert_eq!((s.atm_strike, s.itm_strike), (26000, 25950));
+    // The close rounds to 26,000, and Monday buys next week's expiry.
+    assert_eq!((s.strikes[0].strike, s.strikes[0].moneyness), (26000, Moneyness::Atm));
     assert_eq!(s.expiry, "2027-01-05".parse().ok());
-    assert!(s.index_stop < study.candles[last - 1].low);
+    // One point below the pullback's low, and measured from the entry trigger, not from the close.
+    let low = study.candles[last - 2..].iter().map(|c| c.low).min().unwrap();
+    assert_eq!((s.index_stop, ce.stop_points), (low - 1_00, Some(s.trigger - low + 1_00)));
 }
 
 #[test]
@@ -102,4 +104,31 @@ fn events_block_for_thirty_minutes_each_side() {
     let at = |t: &str| format!("2026-12-28T{t}").parse::<NaiveDateTime>().unwrap();
     assert!(near_event(at("09:30:00"), at("10:00:00")) && near_event(at("10:30:00"), at("10:00:00")));
     assert!(!near_event(at("10:30:01"), at("10:00:00")));
+}
+
+#[test]
+fn a_strike_that_risks_too_much_is_left_out() {
+    let study = study(setup());
+    let points = check_side(&study, study.candles.len() - 1, Side::Ce, LEVELS, &Settings::default(), 1_000_00).stop_points.unwrap();
+    // The premium loss that ATM may risk is one that a delta of 0.6 would exceed.
+    let limit = 70_00 + points / 2 * 65 + 65;
+    let s = live_signal(&study, "2026-12-28T11:16:00".parse().unwrap(), LEVELS, &Settings::default(), limit, &[]).unwrap();
+    assert_eq!(s.strikes.iter().map(|k| k.moneyness).collect::<Vec<_>>(), [Moneyness::Atm]);
+    assert!(s.strikes[0].premium_stop * 65 + 70_00 <= limit);
+    // With no room left in the risk, any price past the trigger is too late.
+    assert!((s.skip_beyond - s.trigger).abs() <= 2, "{s:?}");
+}
+
+#[test]
+fn a_close_below_ema_50_anywhere_in_the_pullback_ends_it() {
+    let mut candles = setup();
+    let count = candles.len();
+    // The first candle of the dip closes far below EMA 50. The next one recovers above it.
+    let deep = &mut candles[count - 3];
+    (deep.close, deep.low) = (25850_00, 25849_00);
+    candles[count - 2].open = 25850_00;
+    candles[count - 2].low = 25849_00;
+    let study = study(candles);
+    assert!((study.candles[count - 2].close as f64) > study.ema50[count - 2].unwrap());
+    assert_eq!(check_side(&study, count - 1, Side::Ce, LEVELS, &Settings::default(), 1_000_00).rules[2], Some(false));
 }

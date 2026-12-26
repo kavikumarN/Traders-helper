@@ -323,10 +323,8 @@ export interface Signal {
   enter_before: string;
   index_stop: number;
   target: number;
-  atm_strike: number;
-  itm_strike: number;
-  atm_premium_stop: number;
-  itm_premium_stop: number;
+  skip_beyond: number;
+  strikes: { strike: number; moneyness: "atm" | "itm1"; premium_stop: number }[];
   expiry: string | null;
 }
 
