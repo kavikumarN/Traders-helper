@@ -75,40 +75,43 @@ The first build takes several minutes. Open http://localhost:8787, then set your
 | Start it again | `docker compose start` |
 | Update it | `git pull`, then `docker compose up -d --build` |
 | See its log | `docker compose logs -f` |
-| Back up | `docker compose stop`, `docker compose cp app:/data ./backup`, `docker compose start` |
 
 The app starts again with Docker unless you stopped it. It works only while the computer is awake, so turn off sleep during market hours. Its times are always India time, whatever the computer is set to.
 
-**Your data** is in a Docker volume called `traders-helper-data`, which restarts and updates keep. `docker compose down -v` deletes it for good. A backup also holds your Alice Blue secret, so keep it private and out of Git.
-
 **Access** is limited to the computer it runs on. Keep `127.0.0.1` in `compose.yaml`, because the app has no login of its own.
 
-### Without Docker
+**Your data** is in Postgres, which the same command starts. Only the app can reach it: the database has no network connection, so it needs no password. Data is kept in Docker volumes through restarts and updates. `docker compose down -v` deletes them for good.
 
-You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22 or later.
+### Back up and restore
 
-```sh
-npm ci --prefix apps/web
-npm run build --prefix apps/web
-cargo run --release
-```
-
-This keeps its data in `data/`, which Git ignores. Don't run it and Docker at the same time.
-
-To move that data into Docker, stop the app, then run:
+Save a backup in this folder, then copy it somewhere off this computer:
 
 ```sh
-docker compose run --rm -u 0 --cap-add CHOWN --cap-add DAC_OVERRIDE -v ./data:/old:ro app \
-  sh -c "cp /old/* /data/ && chown trader:trader /data/*"
+docker compose exec db pg_dump -U trader -Fc -f /tmp/traders.dump traders_helper
+docker compose cp db:/tmp/traders.dump ./traders.dump
 ```
 
-It replaces what the Docker app has saved.
+A backup holds your trades, screenshots, settings and saved prices, but not your Alice Blue secret. Git ignores `.dump` files.
+
+To restore one, which **replaces everything saved in the app**:
+
+```sh
+docker compose stop app
+docker compose cp ./traders.dump db:/tmp/traders.dump
+docker compose exec db pg_restore -U trader -d traders_helper --clean --if-exists --single-transaction /tmp/traders.dump
+docker compose start app
+```
+
+After a restore, check the two switches on the Auto exits screen, because they go back to how they were in the backup.
+
+### Settings for running it another way
 
 | Variable | Default | Use |
 | --- | --- | --- |
 | `PORT` | `8787` | Port to listen on |
 | `BIND_ADDRESS` | `127.0.0.1` | Address to listen on. The Docker image sets it |
-| `DATA_DIR` | `data` | Folder for the data file |
+| `DATABASE_URL` | None, and it's required | Postgres address |
+| `DATA_DIR` | `data` | Folder for the Alice Blue login |
 | `WEB_DIR` | `apps/web/dist` | Built web app |
 | `NEWS_URL` | GDELT's search address | News service, for testing |
 
@@ -129,12 +132,19 @@ The app code, API secret and day's session are in `alice-blue.json` in the data 
 | Path | Contents |
 | --- | --- |
 | `crates/domain` | Trading rules and limits, with no I/O |
-| `crates/server` | Local web server and SQLite storage |
+| `crates/server` | Local web server and Postgres storage |
 | `apps/web` | React app |
 
 ## Develop
 
-Run `cargo run` and `npm run dev --prefix apps/web` side by side, then open http://localhost:5173.
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22 or later, and a Postgres server for development. This one is separate from your real data and forgets everything when it stops:
+
+```sh
+docker run -d --rm --name traders-dev-db -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5433:5432 postgres:18-alpine
+export DATABASE_URL=postgres://postgres@127.0.0.1:5433/postgres
+```
+
+Run `npm ci --prefix apps/web` once. Then run `cargo run` and `npm run dev --prefix apps/web` side by side, and open http://localhost:5173. Stop the Docker app first, because both use port 8787.
 
 To try the Alice Blue screens without an account, run a stand-in that serves made-up prices, then use app code `CODE1` and secret `SECRET1`:
 
@@ -144,7 +154,7 @@ ALICE_BLUE_API=http://127.0.0.1:8790 ALICE_BLUE_LOGIN=http://127.0.0.1:8790/logi
   ALICE_BLUE_CONTRACTS=http://127.0.0.1:8790/contracts DATA_DIR=/tmp/stand-in cargo run
 ```
 
-Run the tests:
+Run the tests. They use the same development database, each with tables of its own:
 
 ```sh
 cargo test

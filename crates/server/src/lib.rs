@@ -74,12 +74,12 @@ impl App {
     /// Runs database work off the async threads.
     async fn with<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Store) -> Result<T, AppError> + Send + 'static,
+        work: impl FnOnce(&mut Store) -> Result<T, AppError> + Send + 'static,
     ) -> Result<T, AppError> {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
-            // A panic elsewhere can't leave SQLite half-written, so a poisoned lock is safe to reuse.
-            work(&store.lock().unwrap_or_else(|e| e.into_inner()))
+            // A panic elsewhere rolls back its transaction, so a poisoned lock is safe to reuse.
+            work(&mut store.lock().unwrap_or_else(|e| e.into_inner()))
         })
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?
@@ -202,7 +202,7 @@ struct Book {
 }
 
 impl Book {
-    fn load(store: &Store) -> Result<Self, AppError> {
+    fn load(store: &mut Store) -> Result<Self, AppError> {
         Ok(Self { settings: store.settings()?.0, trades: store.trades()?, flows: store.cash_flows()? })
     }
 

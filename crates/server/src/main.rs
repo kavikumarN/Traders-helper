@@ -3,10 +3,23 @@ use std::{
     error::Error,
     net::{IpAddr, Ipv4Addr},
     path::PathBuf,
+    time::Duration,
 };
 
-use server::{AliceBlue, App, Endpoints, GDELT, GDELT_GAP, NewsFeed, Store, collect, guard, ist_now, router};
+use server::{AliceBlue, App, AppError, Endpoints, GDELT, GDELT_GAP, NewsFeed, Store, collect, guard, ist_now, router};
 use tracing_subscriber::EnvFilter;
+
+/// After a restart of the computer, the database can take longer to start than this app.
+fn open_store(url: &str) -> Result<Store, AppError> {
+    for _ in 0..30 {
+        match Store::open(url) {
+            Err(AppError::Db(error)) => tracing::warn!(%error, "waiting for the database"),
+            other => return other,
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Store::open(url)
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -20,7 +33,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let web_dir = PathBuf::from(env::var("WEB_DIR").unwrap_or_else(|_| "apps/web/dist".into()));
 
     std::fs::create_dir_all(&data_dir)?;
-    let store = Store::open(&data_dir.join("traders-helper.db"))?;
+    let database = env::var("DATABASE_URL").map_err(|_| "set DATABASE_URL to a Postgres address; the README has an example")?;
+    let store = tokio::task::spawn_blocking(move || open_store(&database)).await??;
     let news = NewsFeed::new(&env::var("NEWS_URL").unwrap_or_else(|_| GDELT.into()), GDELT_GAP)?;
     let mut endpoints = Endpoints::default();
     for (name, address) in [

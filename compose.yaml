@@ -7,18 +7,51 @@ services:
     ports:
       # Keep 127.0.0.1. Without it, anyone on your network could open the app, which has no login.
       - "127.0.0.1:8787:8787"
+    environment:
+      DATABASE_URL: host=/var/run/postgresql user=trader dbname=traders_helper
     volumes:
-      # Trades, settings, saved prices and the Alice Blue login.
-      - data:/data
+      # The Alice Blue login. It isn't in the database, so a database backup doesn't hold the secret.
+      - login:/data
+      - database-socket:/var/run/postgresql:ro
+    depends_on:
+      db: { condition: service_healthy }
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    logging:
+    logging: &logging
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
 
+  # Trades, settings and saved prices. It has no network at all: the app reaches it through a socket file
+  # that only these two containers share. So there is no port to attack and no password to keep.
+  db:
+    image: postgres:18-alpine
+    command: postgres -c listen_addresses=
+    network_mode: none
+    user: postgres
+    environment:
+      POSTGRES_USER: trader
+      POSTGRES_DB: traders_helper
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - database:/var/lib/postgresql
+      - database-socket:/var/run/postgresql
+    healthcheck:
+      # The image first runs a temporary server to create the database. Only the real one is process 1.
+      test: ["CMD-SHELL", "grep -q postgres /proc/1/comm && pg_isready -q -U trader -d traders_helper"]
+      interval: 5s
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+    # Time to finish writing before Docker stops it by force.
+    stop_grace_period: 1m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
 volumes:
-  data:
-    name: traders-helper-data
+  database:
+  database-socket:
+  login:

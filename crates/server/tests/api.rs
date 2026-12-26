@@ -5,8 +5,10 @@ use axum::{
 };
 use chrono::NaiveDateTime;
 use http_body_util::BodyExt;
+use postgres::{Client, NoTls};
 use serde_json::{Value, json};
 use server::{AliceBlue, App, Endpoints, NewsFeed, Store, round, router, tick};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tower::ServiceExt;
 
 /// Monday 28 December 2026, 11:30 IST.
@@ -24,10 +26,39 @@ fn app_with_news(url: &str) -> Router {
 }
 
 fn build(news: &str, alice: &str, clock: fn() -> NaiveDateTime) -> App {
+    build_on(new_database(), news, alice, clock)
+}
+
+fn build_on(database: String, news: &str, alice: &str, clock: fn() -> NaiveDateTime) -> App {
     let news = NewsFeed::new(news, std::time::Duration::ZERO).unwrap();
     let at = |path: &str| format!("{alice}{path}");
     let endpoints = Endpoints { api: at(""), login: at("/login"), contracts: at("/contracts") };
-    App::new(Store::in_memory().unwrap(), news, AliceBlue::new(endpoints, None).unwrap(), clock)
+    App::new(open(database), news, AliceBlue::new(endpoints, None).unwrap(), clock)
+}
+
+fn test_server() -> String {
+    std::env::var("TEST_DATABASE").unwrap_or("host=127.0.0.1 port=5433 user=postgres".into())
+}
+
+/// Connecting blocks, which isn't allowed on an async test's thread.
+fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::spawn(work).join().unwrap()
+}
+
+/// The address of a new set of tables, so tests can share one Postgres server and run together.
+fn new_database() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let name = format!("test_{}_{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let url = format!("{} application_name={name} options='-c search_path={name}'", test_server());
+    blocking(move || {
+        let mut admin = Client::connect(&test_server(), NoTls).expect("start the test database, as the README says");
+        admin.batch_execute(&format!("CREATE SCHEMA {name}")).unwrap();
+    });
+    url
+}
+
+fn open(url: String) -> Store {
+    blocking(move || Store::open(&url).unwrap())
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
@@ -697,4 +728,25 @@ async fn a_paper_trade_changed_to_live_starts_again() {
     assert_eq!(call(&app, "PUT", &format!("/api/trades/{}", id(1)), edit).await.0, StatusCode::OK);
     look(&state, &desk, "11:31:05", 155.0).await;
     assert_eq!(message(&app).await, "Watching. Your stop is at 136.00.");
+}
+
+#[tokio::test]
+async fn trades_survive_a_restart_of_the_app_or_the_database() {
+    let database = new_database();
+    let nowhere = "http://127.0.0.1:1";
+    let app = router(build_on(database.clone(), nowhere, nowhere, clock), None);
+    assert_eq!(call(&app, "POST", "/api/trades", trade(1, "11:00", None)).await.0, StatusCode::CREATED);
+    let before = call(&app, "GET", "/api/trades", Value::Null).await.1;
+
+    // Every connection to these tables ends, as when Postgres restarts.
+    let tables = database.rsplit_once("search_path=").unwrap().1.trim_end_matches('\'').to_owned();
+    blocking(move || {
+        let mut admin = Client::connect(&test_server(), NoTls).unwrap();
+        let find = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1";
+        assert!(!admin.query(find, &[&tables]).unwrap().is_empty());
+    });
+    assert_eq!(call(&app, "GET", "/api/trades", Value::Null).await, (StatusCode::OK, before.clone()));
+
+    let restarted = router(build_on(database, nowhere, nowhere, clock), None);
+    assert_eq!(call(&restarted, "GET", "/api/trades", Value::Null).await.1, before);
 }

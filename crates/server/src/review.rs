@@ -58,7 +58,7 @@ pub async fn view(State(app): State<App>) -> Result<Json<View>, AppError> {
 
 /// Whether a liquidity sweep supported each entry. It reads only candles that had closed by then.
 /// Trades without saved candles just before the entry are left out.
-fn sweeps(store: &Store, trades: &[Trade], now: NaiveDateTime) -> Result<HashMap<String, bool>, AppError> {
+fn sweeps(store: &mut Store, trades: &[Trade], now: NaiveDateTime) -> Result<HashMap<String, bool>, AppError> {
     let Some(first) = trades.iter().map(|t| t.input.entry_at).min() else { return Ok(HashMap::new()) };
     // A few earlier days, so that older levels are known at the first trade.
     let candles = Candle::every(5, &store.minutes(NIFTY_INDEX, first - Duration::days(10), now)?);
