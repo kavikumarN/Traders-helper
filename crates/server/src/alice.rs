@@ -316,11 +316,10 @@ impl AliceBlue {
 
     pub async fn quotes(
         &self,
-        segment: Segment,
-        tokens: &[&str],
+        tokens: &[(Segment, &str)],
         today: NaiveDate,
     ) -> Result<HashMap<String, Ohlc>, AppError> {
-        let wanted: Vec<Value> = tokens.iter().map(|t| json!({ "exchange": segment.code(), "token": t })).collect();
+        let wanted: Vec<Value> = tokens.iter().map(|(segment, t)| json!({ "exchange": segment.code(), "token": t })).collect();
         let reply = self.post("/open-api/od/ChartAPIService/chart/get/multi/ohlc", Value::Array(wanted), today).await?;
         Ok(rows(&reply)
             .filter_map(|row| {

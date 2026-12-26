@@ -33,9 +33,10 @@ async fn ohlc(headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> {
     if !allowed(&headers) {
         return not_ok("Session Expired");
     }
+    let scale = |r: &Value| if r["exchange"] == "NSE::index" { 20.0 } else { 1.0 };
     let rows: Vec<Value> = body.as_array().unwrap().iter().map(|r| json!({
-        "e": r["exchange"], "tk": r["token"], "ltp": 1234.5, "open": 1220, "high": 1240.0, "low": 1215.05,
-        "close": 1210, "avg": "1230.00", "volume": 500000, "oi": 0, "poi": 0, "ft": "11:29"
+        "e": r["exchange"], "tk": r["token"], "ltp": 1234.5 * scale(r), "open": 1220.0 * scale(r),
+        "high": 1240.0 * scale(r), "low": 1215.05 * scale(r), "close": 1210.0 * scale(r), "avg": "1230.00", "volume": 500000, "oi": 0, "poi": 0, "ft": "11:29"
     })).collect();
     Json(json!({ "status": "Ok", "message": "Success", "reason": null, "result": rows }))
 }

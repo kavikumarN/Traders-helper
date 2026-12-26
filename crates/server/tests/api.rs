@@ -297,6 +297,10 @@ async fn a_login_brings_real_prices_and_never_reveals_the_secret() {
     assert_eq!((list["source"].clone(), list["quotes"].as_array().unwrap().len()), (json!("live"), 15), "{list}");
     let quote = &list["quotes"][9];
     assert_eq!((quote["symbol"].clone(), quote["last"].clone()), (json!("M&M"), json!(1234_50)));
+    // 2.59% of the index rose from 1,210 to 1,234.50, and the index closed at 24,200 before.
+    let points = quote["parts"][0]["points"].as_f64().unwrap();
+    assert!((points - 0.0259 * (24.5 / 1210.0) * 24200_00.0).abs() < 1e-6, "{quote}");
+    assert_eq!(list["indices"][0], json!({"index": "NIFTY", "last": 24690_00, "previous_close": 24200_00}));
     assert_eq!((quote["time"].clone(), quote["vwap"].clone()), (json!("2026-12-28T11:29:00"), json!(123000.0)));
     let (_, chart) = call(&app, "GET", "/api/stocks/M%26M/chart?interval=5m", Value::Null).await;
     assert_eq!(chart["source"], "live", "{chart}");

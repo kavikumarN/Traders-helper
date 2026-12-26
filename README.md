@@ -19,6 +19,10 @@ The entry rules read Nifty spot candles, EMA 9/21/50, VWAP and volume. NSE publi
 
 The check passes with at least 10 candles compared on each of 5 days and 95% agreement. The list of 50 stocks is in `crates/server/src/feed.rs` and has to follow every index change.
 
+## Heavyweights
+
+On the Stocks screen, pick Nifty or Bank Nifty to see how many index points each heavyweight has added or removed today. The weights come from NSE's monthly factsheets and are typed into `crates/server/src/market.rs`, so update them there each month.
+
 ## Rule checker
 
 The dashboard shows BUY CE, BUY PE or WAIT from your five entry rules, using closed 5-minute candles only. It says WAIT until the chart check above has passed. The target comes from the support and resistance you enter for the day.

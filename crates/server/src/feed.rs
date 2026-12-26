@@ -20,7 +20,7 @@ use crate::{
 
 pub const NIFTY_INDEX: &str = "NIFTY 50";
 pub const BANK_INDEX: &str = "NIFTY BANK";
-const INDICES: [(&str, &str); 2] = [(NIFTY_INDEX, "26000"), (BANK_INDEX, "26009")];
+pub const INDICES: [(&str, &str); 2] = [(NIFTY_INDEX, "26000"), (BANK_INDEX, "26009")];
 
 /// The Nifty 50 since 30 September 2026, when BSE replaced Wipro. Their volumes add up to the
 /// index volume that TradingView shows, so this list has to follow every index change.
@@ -201,7 +201,7 @@ async fn round(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
 }
 
 fn watched() -> impl Iterator<Item = &'static str> {
-    NIFTY_50.into_iter().chain(STOCKS.iter().filter(|s| !s.indices.contains(&NIFTY)).map(|s| s.symbol))
+    NIFTY_50.into_iter().chain(STOCKS.iter().filter(|s| !s.is_in(NIFTY)).map(|s| s.symbol))
 }
 
 async fn sync(

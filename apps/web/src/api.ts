@@ -233,10 +233,21 @@ export const api = {
 export type Source = "sample" | "live";
 export type Interval = "5m" | "1d";
 
+export type IndexName = "NIFTY" | "BANKNIFTY";
+
+export interface Quotes {
+  source: Source;
+  /** The factsheet date that the index weights come from. */
+  weights_from: string;
+  indices: { index: IndexName; last: number; previous_close: number }[];
+  quotes: Quote[];
+}
+
 export interface Quote {
   symbol: string;
   name: string;
-  indices: ("NIFTY" | "BANKNIFTY")[];
+  /** How much this stock has moved each index it is a heavyweight of. Points are in paise. */
+  parts: { index: IndexName; weight: number; points: number | null }[];
   time: string;
   last: number;
   previous_close: number;
@@ -384,7 +395,7 @@ export const market = {
   saveCheck: (time: string, agrees: boolean) => request<ChartMatch>("POST", "/nifty/checks", { time, agrees }),
   clearChecks: () => request<ChartMatch>("DELETE", "/nifty/checks"),
   importChart: (file: File) => request<MatchImport>("POST", "/nifty/import", file),
-  quotes: () => request<{ source: Source; quotes: Quote[] }>("GET", "/stocks"),
+  quotes: () => request<Quotes>("GET", "/stocks"),
   chart: (symbol: string, interval: Interval) => request<Chart>("GET", `${stock(symbol)}/chart?interval=${interval}`),
   news: (symbol: string) => request<News>("GET", `${stock(symbol)}/news`),
 };

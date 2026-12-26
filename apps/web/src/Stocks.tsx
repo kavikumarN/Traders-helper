@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { type Interval, type Quote, type Source, market } from "./api";
-import { ago, dateTime, percent, price, shares, signedPrice } from "./format";
+import { type IndexName, type Interval, type Quote, type Quotes, market } from "./api";
+import { ago, date, dateTime, percent, price, shares, signedPrice } from "./format";
 import { LINES, PriceChart } from "./PriceChart";
 import { Choice, Problem, isTyping, tone, useLoad } from "./ui";
 
@@ -10,14 +10,14 @@ const REFRESH_MS = 60_000;
 const INTERVALS: Record<Interval, string> = { "5m": "5 min", "1d": "Daily" };
 
 export function Stocks(props: {
-  quotes: { source: Source; quotes: Quote[] } | undefined;
+  quotes: Quotes | undefined;
   error: string | undefined;
   symbol: string;
   onSelect: (symbol: string) => void;
 }) {
   const { quotes: data, error, symbol, onSelect } = props;
   const [group, setGroup] = useState<keyof typeof GROUPS>("all");
-  const shown = data?.quotes.filter((q) => group === "all" || q.indices.includes(group)) ?? [];
+  const shown = data?.quotes.filter((q) => group === "all" || partOf(q, group)) ?? [];
   const selected = data?.quotes.find((q) => q.symbol === symbol);
 
   useEffect(() => {
@@ -48,7 +48,7 @@ export function Stocks(props: {
           <Choice label="Index" value={group} options={GROUPS} onChange={setGroup} />
           <table>
             <thead>
-              <tr><th>Stock</th><th className="num">Last</th><th className="num">Chg%</th></tr>
+              <tr><th>Stock</th><th className="num">Last</th><th className="num">Chg%</th>{group !== "all" && <th className="num">Points</th>}</tr>
             </thead>
             <tbody>
               {shown.map((q) => (
@@ -58,14 +58,44 @@ export function Stocks(props: {
                   </td>
                   <td className="num">{price(q.last)}</td>
                   <td className={`num ${tone(q.last - q.previous_close)}`}>{percent(change(q))}</td>
+                  {group !== "all" && <Points points={partOf(q, group)?.points ?? null} />}
                 </tr>
               ))}
             </tbody>
           </table>
+          {group !== "all" && <Together data={data} index={group} />}
         </section>
         {selected && <Detail key={selected.symbol} quote={selected} sample={data.source === "sample"} />}
         {selected && <Headlines key={`news-${selected.symbol}`} quote={selected} />}
       </div>
+    </>
+  );
+}
+
+const partOf = (q: Quote, index: string) => q.parts.find((p) => p.index === index);
+
+function Points({ points }: { points: number | null }) {
+  return points === null ? <td className="num">—</td> : <td className={`num ${tone(points)}`}>{signedPrice(points)}</td>;
+}
+
+/** The heavyweights' push on the index beside the index's own move. */
+function Together({ data, index }: { data: Quotes; index: IndexName }) {
+  const parts = data.quotes.flatMap((q) => partOf(q, index) ?? []);
+  const total = parts.reduce((sum, p) => sum + (p.points ?? 0), 0);
+  const weight = parts.reduce((sum, p) => sum + p.weight, 0);
+  const quote = data.indices.find((i) => i.index === index);
+  if (!quote) return <p className="muted">The index price is missing, so points can't be worked out.</p>;
+  const moved = quote.last - quote.previous_close;
+  return (
+    <>
+      <p>
+        These {parts.length} stocks: <b className={tone(total)}>{signedPrice(total)}</b> points
+        <br />
+        {GROUPS[index]} itself: <b className={tone(moved)}>{signedPrice(moved)}</b> points
+      </p>
+      <p className="muted">
+        They are {weight.toFixed(1)}% of the index. Points are an estimate from NSE's weights of {date(data.weights_from)}.
+      </p>
     </>
   );
 }
