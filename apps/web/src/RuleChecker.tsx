@@ -93,6 +93,8 @@ function reason(r: WaitReason): string {
     case "market_closed": return "The market is closed.";
     case "blocked": return `${BLOCKS[r.block].title}. ${BLOCKS[r.block].detail}`;
     case "event": return `${r.name} is at ${time(r.at)}. No entries within 30 minutes of it.`;
+    case "settings_needed": return "Set your start capital and trial start in Settings.";
+    case "lot_size": return `Alice Blue lists ${r.broker} units per lot, but Settings says ${r.settings}. Correct Settings first.`;
     case "no_expiry": return "No listed expiry fits your rules today.";
     case "no_setup": return "No side has passed all five rules in the last two candles.";
   }

@@ -111,10 +111,11 @@ fn a_strike_that_risks_too_much_is_left_out() {
     let study = study(setup());
     let points = check_side(&study, study.candles.len() - 1, Side::Ce, LEVELS, &Settings::default(), 1_000_00).stop_points.unwrap();
     // The premium loss that ATM may risk is one that a delta of 0.6 would exceed.
-    let limit = 70_00 + points / 2 * 65 + 65;
+    let charges = Settings::default().charges_allowance;
+    let limit = charges + points / 2 * 65 + 65;
     let s = live_signal(&study, "2026-12-28T11:16:00".parse().unwrap(), LEVELS, &Settings::default(), limit, &[]).unwrap();
     assert_eq!(s.strikes.iter().map(|k| k.moneyness).collect::<Vec<_>>(), [Moneyness::Atm]);
-    assert!(s.strikes[0].premium_stop * 65 + 70_00 <= limit);
+    assert!(s.strikes[0].premium_stop * 65 + charges <= limit);
     // With no room left in the risk, any price past the trigger is too late.
     assert!((s.skip_beyond - s.trigger).abs() <= 2, "{s:?}");
 }

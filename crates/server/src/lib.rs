@@ -137,6 +137,13 @@ async fn local_only(request: Request, next: Next) -> Response {
         tracing::warn!("refused a request that did not come from this app");
         return AppError::Forbidden.into_response();
     }
+    // Another site can also open a link here. Only Alice Blue may do that to the API, to finish a login.
+    let path = request.uri().path();
+    let cross_site = request.headers().get("sec-fetch-site").is_some_and(|v| v != "same-origin" && v != "none");
+    if cross_site && path.starts_with("/api/") && path != "/api/alice-blue/callback" {
+        tracing::warn!("refused a request from another site");
+        return AppError::Forbidden.into_response();
+    }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -519,11 +526,10 @@ async fn simulate_trail(State(app): State<App>, Json(input): Json<TrailInput>) -
     valid(validate_trail(&input))?;
     let (settings, _) = app.with(Store::settings).await?;
     let quantity = settings.lot_size;
-    let charges = settings.charges_allowance;
-    let per_unit = (charges + quantity - 1) / quantity;
+    let per_unit = (settings.charges(quantity, input.entry, input.entry) + quantity - 1) / quantity;
     // Rounded up to a whole 5-paise tick, so the breakeven stop covers the charges in full.
     let comparison = compare(&input, (per_unit + 4) / 5 * 5, TrailRules::default());
-    let net = |exit: Paise| (exit - input.entry) * quantity - charges;
+    let net = |exit: Paise| (exit - input.entry) * quantity - settings.charges(quantity, input.entry, exit);
     Ok(Json(TrailResult {
         quantity,
         quick_net: net(comparison.quick.exit),

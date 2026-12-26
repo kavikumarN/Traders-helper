@@ -90,7 +90,7 @@ export function Dashboard(props: { onLog: () => void; onOpen: (trade: Trade) => 
             <>
               {" · "}
               <b className={tone(trial.net)}>{signedRupees(trial.net)}</b> after charges · average{" "}
-              {inR(trial.average_r ?? 0)} · {trial.wins} won · {trial.clean} broke no rules
+              {inR(trial.average_r ?? 0)} · {trial.wins} won · {trial.clean} followed every rule
             </>
           )}
         </p>

@@ -15,7 +15,7 @@ export type Break =
   | "target_too_close"
   | "entry_rules_not_met"
   | "outside_window"
-  | "wrong_expiry"
+  | "wrong_expiry" | "wrong_strike"
   | "paper_only_setup"
   | "exited_late"
   | "during_paper_only"
@@ -323,7 +323,8 @@ export interface MarketEvent {
 }
 
 export type WaitReason =
-  | { why: "sample" | "chart_not_matched" | "data_stale" | "market_closed" | "no_expiry" | "no_setup" }
+  | { why: "sample" | "chart_not_matched" | "data_stale" | "market_closed" | "no_expiry" | "no_setup" | "settings_needed" }
+  | { why: "lot_size"; settings: number; broker: number }
   | { why: "blocked"; block: Block }
   | { why: "event"; name: string; at: string };
 

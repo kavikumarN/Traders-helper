@@ -32,6 +32,7 @@ export const BREAKS: Record<Break, string> = {
   entry_rules_not_met: "Entry rules not all met",
   outside_window: "Outside entry hours",
   wrong_expiry: "Wrong expiry week",
+  wrong_strike: "Not ATM or 1 strike ITM",
   paper_only_setup: "Setup B taken live",
   exited_late: "Held past 15:10",
   during_paper_only: "Live during paper-only",

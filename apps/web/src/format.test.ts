@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dateTime, inR, istNow, pointsDown, rupees, signedRupees, suggestedExpiry, toPaise } from "./format";
+import { dateTime, estimatedCharges, inR, istNow, pointsDown, rupees, signedRupees, suggestedExpiry, toPaise } from "./format";
 
 test("rupees use Indian grouping and a real minus sign", () => {
   expect(rupees(1_23_456_00)).toBe("₹1,23,456");
@@ -22,6 +22,11 @@ test("a stop limit is never rounded up", () => {
 test("a tiny loss is not shown as minus zero", () => {
   expect(inR(-0.001)).toBe("0.00R");
   expect(inR(-1)).toBe("−1.00R");
+});
+
+test("charges match the server's estimate", () => {
+  expect(estimatedCharges(65, 150_00, 150_00)).toBe(70_21);
+  expect(estimatedCharges(65, 250_00, 278_00)).toBe(89_02);
 });
 
 test("times show as stored, whatever this computer's time zone", () => {

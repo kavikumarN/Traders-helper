@@ -37,8 +37,8 @@ pub async fn load(app: &App, now: NaiveDateTime) -> Result<Nifty, AppError> {
         return Ok(Nifty { source: Source::Sample, study: Study::new(candles, &complete), forming: None });
     }
     let from = now - Duration::days(HISTORY_DAYS);
-    let (minutes, volumes) = app
-        .with(move |s| Ok((s.minutes(NIFTY_INDEX, from, now)?, s.volumes(&NIFTY_50, from, now)?)))
+    let (minutes, volumes, last_minutes) = app
+        .with(move |s| Ok((s.minutes(NIFTY_INDEX, from, now)?, s.volumes(&NIFTY_50, from, now)?, s.last_minutes()?)))
         .await?;
     let Some(last) = minutes.last().map(|c| c.time) else {
         return Err(if app.alice.is_connected(now.date()) {
@@ -53,12 +53,15 @@ pub async fn load(app: &App, now: NaiveDateTime) -> Result<Nifty, AppError> {
         let bar = by_bar.entry(Candle::bucket(5, time)).or_default();
         *bar = (bar.0 + volume, bar.1.max(stocks));
     }
+    // The index arrives before the 50 stocks, so the newest candle can hold only part of its volume.
+    let volume_until = NIFTY_50.iter().map(|s| last_minutes.get(*s).copied()).min().flatten();
     let mut candles = Candle::every(5, &minutes);
     let mut complete = Vec::with_capacity(candles.len());
     for candle in &mut candles {
         let (volume, stocks) = by_bar.get(&candle.time).copied().unwrap_or_default();
         candle.volume = volume;
-        complete.push(stocks == NIFTY_50.len() as i64);
+        let all_in = volume_until.is_some_and(|until| until >= candle.time + Duration::minutes(4));
+        complete.push(stocks == NIFTY_50.len() as i64 && all_in);
     }
     // The last candle has closed only once its fifth minute is saved, or the session has moved on.
     let open = candles.last().is_some_and(|c| last < c.time + Duration::minutes(4) && now < c.time + Duration::minutes(10));

@@ -179,6 +179,14 @@ async fn other_websites_are_refused() {
         let (status, _) = send(&app, request.body(Body::empty()).unwrap()).await;
         assert_eq!(status, expected, "{host} {origin:?}");
     }
+    // A link on another website can open the app, but can't start a login or any other API call.
+    let from_elsewhere = |path: &str| {
+        let request = Request::get(path).header("host", "localhost:8787").header("sec-fetch-site", "cross-site");
+        request.body(Body::empty()).unwrap()
+    };
+    assert_eq!(send(&app, from_elsewhere("/api/alice-blue/login")).await.0, StatusCode::FORBIDDEN);
+    let back = "/api/alice-blue/callback?authCode=A&userId=B";
+    assert_eq!(send(&app, from_elsewhere(back)).await.0, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]
@@ -256,10 +264,10 @@ async fn the_trailing_simulation_counts_charges_and_saves_nothing() {
         "bars": [bar(16600, 14900, 16500), bar(16500, 13500, 13700)]});
     let (status, result) = call(&app, "POST", "/api/trail", input).await;
     assert_eq!(status, StatusCode::OK, "{result}");
-    assert_eq!(result["quick_net"], 150 * 65 - 7000);
-    assert_eq!(result["fixed_net"], -1400 * 65 - 7000);
-    assert_eq!(result["trailing_net"], 110 * 65 - 7000);
-    assert_eq!(result["both_net"], 110 * 65 - 7000);
+    assert_eq!(result["quick_net"], 150 * 65 - 9000);
+    assert_eq!(result["fixed_net"], -1400 * 65 - 9000);
+    assert_eq!(result["trailing_net"], 140 * 65 - 9000);
+    assert_eq!(result["both_net"], 140 * 65 - 9000);
     let (_, trades) = call(&app, "GET", "/api/trades", Value::Null).await;
     assert_eq!(trades, json!([]));
     let bad = json!({"entry": 15000, "stop": 13600, "target": 17800, "bars": []});
@@ -403,8 +411,14 @@ async fn the_decision_waits_and_says_why() {
     call(&app, "POST", "/api/trades", trade(1, "10:00", None)).await;
 
     let (_, view) = call(&app, "GET", "/api/signal", Value::Null).await;
+    assert_eq!(view["reasons"][1]["why"], "settings_needed");
+    let (_, mut settings) = call(&app, "GET", "/api/settings", Value::Null).await;
+    settings["values"]["lot_size"] = json!(75);
+    call(&app, "PUT", "/api/settings", settings).await;
+    let (_, view) = call(&app, "GET", "/api/signal", Value::Null).await;
+    assert_eq!(view["reasons"][1], json!({"why": "lot_size", "settings": 75, "broker": 65}));
     let why: Vec<_> = view["reasons"].as_array().unwrap().iter().map(|r| r["why"].as_str().unwrap()).collect();
-    assert_eq!(&why[..3], ["chart_not_matched", "blocked", "event"], "{view}");
+    assert_eq!(&why[..4], ["chart_not_matched", "lot_size", "blocked", "event"], "{view}");
     assert_eq!(
         (view["decision"].clone(), view["candle"]["time"].clone()),
         (json!("wait"), json!("2026-12-28T11:25:00"))

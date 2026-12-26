@@ -35,6 +35,10 @@ The simulator replays an option's candles after entry and compares four exits fo
 
 1R is the entry premium minus the first stop. A close 1R ahead moves the stop to entry plus charges. From a close 2R ahead, the stop sits 1R below the best close. It never moves down, and only moves when a candle has closed. The rules are in `crates/domain/src/trail.rs`.
 
+## Charges
+
+Until you enter a trade's real charges, the app estimates them from [Alice Blue's price list](https://aliceblueonline.com/pricing): ₹20 per order, exchange and SEBI fees with GST, stamp duty and 0.15% securities transaction tax on the sale. It never assumes less than the amount in Settings. The rates are in `crates/domain/src/model.rs`, so update them when they change.
+
 ## Run it
 
 You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22 or later.

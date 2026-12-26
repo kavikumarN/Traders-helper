@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { type Answer, ApiError, type ExitReason, type Settings, type Trade, type TradeInput, api } from "./api";
-import { fromPaise, inR, istNow, rupees, signedRupees, suggestedExpiry, toPaise } from "./format";
+import { estimatedCharges, fromPaise, inR, istNow, rupees, signedRupees, suggestedExpiry, toPaise } from "./format";
 import { Choice, Field, Problem, messageOf, tone } from "./ui";
 import { EXITS, RULES, SETUPS } from "./words";
 
@@ -237,7 +237,7 @@ export function TradeForm(props: { trade?: Trade; settings: Settings; riskLimit:
             </select>
           </Field>
           {text("charges", "Total charges (₹)", {
-            hint: `From your contract note. ${rupees(settings.charges_allowance)} is assumed until you enter it.`,
+            hint: `From your contract note. The app estimates it until you enter it.`,
           })}
         </div>
       </section>
@@ -285,9 +285,9 @@ function Preview({ form, settings, riskLimit }: { form: Form; settings: Settings
   const stop = toPaise(form.stop_premium);
   const exit = toPaise(form.exit_premium);
   if (!entry || !quantity) return null;
-  const allowance = settings.risk_includes_charges ? settings.charges_allowance : 0;
-  const risk = stop === null || Number.isNaN(stop) ? null : (entry - stop) * quantity + allowance;
-  const charges = toPaise(form.charges) ?? settings.charges_allowance;
+  const cost = (sell: number) => Math.max(settings.charges_allowance, estimatedCharges(quantity, entry, sell));
+  const risk = stop === null || Number.isNaN(stop) ? null : (entry - stop) * quantity + (settings.risk_includes_charges ? cost(stop) : 0);
+  const charges = toPaise(form.charges) ?? cost(exit ?? 0);
   const net = exit === null || Number.isNaN(exit) || Number.isNaN(charges) ? null : (exit - entry) * quantity - charges;
   return (
     <p className="preview">

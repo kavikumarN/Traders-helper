@@ -10,7 +10,7 @@ const GROUPS: [string, [keyof Settings, string, Kind, string?][]][] = [
   ["Risk per trade", [
     ["max_risk", "Most you can lose on a trade (₹)", "money", "This is 1R"],
     ["risk_includes_charges", "The limit includes charges", "yes"],
-    ["charges_allowance", "Estimated charges per trade (₹)", "money", "An estimate. Correct it from a contract note."],
+    ["charges_allowance", "Lowest charges per trade (₹)", "money", "The app assumes more for dearer or larger trades"],
     ["max_lots", "Most lots per trade", "number"],
     ["lot_size", "Nifty lot size", "number", "Check this with Alice Blue"],
   ]],

@@ -115,6 +115,11 @@ impl Feed {
         self.state().contracts.as_ref()?.1.get(symbol).cloned()
     }
 
+    /// NIFTY's lot size in today's contract file.
+    pub fn lot_size(&self) -> Option<i64> {
+        self.state().contracts.as_ref()?.2
+    }
+
     pub fn last_candle(&self, symbol: &str) -> Option<NaiveDateTime> {
         self.state().last.as_ref()?.get(symbol).copied()
     }
@@ -153,9 +158,8 @@ async fn round(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
         let tokens = app.alice.stock_tokens().await?;
         // The lot size is only a cross-check, so its absence doesn't stop the data.
         let lot = app.alice.nifty_lot_size().await.unwrap_or_default();
-        let expiries = app.alice.expiries(today).await?;
         let mut state = app.feed.state();
-        state.expiries = expiries;
+        state.expiries.clear();
         state.contracts = Some((today, tokens, lot));
     }
     if app.feed.state().last.is_none() {
@@ -168,8 +172,9 @@ async fn round(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
     for (symbol, token) in INDICES {
         sync(app, Segment::Index, symbol, token, now).await?;
     }
-    if market_open(now) {
-        save_chains(app, now).await?;
+    // Option data is separate from the candles, so a failure here mustn't hold them up.
+    if let Err(error) = options(app, now).await {
+        failures.push(format!("Option chain: {error}"));
     }
     for symbol in watched() {
         // Stock volume is needed when a 5-minute candle closes, or to catch up.
@@ -181,7 +186,7 @@ async fn round(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
         match app.feed.token(symbol) {
             Some(token) => match sync(app, Segment::Stock, symbol, &token, now).await {
                 // One bad share shouldn't stop the rest, but several in a row means Alice Blue is down.
-                Err(AppError::Upstream(message)) if failures.len() < 3 => failures.push(format!("{symbol}: {message}")),
+                Err(AppError::Upstream(message)) if failures.len() < 4 => failures.push(format!("{symbol}: {message}")),
                 result => result?,
             },
             None => missing.push(symbol),
@@ -228,6 +233,14 @@ async fn sync(
     let saved = state.last.get_or_insert_default().entry(symbol.into()).or_insert(newest);
     *saved = newest.max(*saved);
     Ok(())
+}
+
+async fn options(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
+    if app.feed.state().expiries.is_empty() {
+        let expiries = app.alice.expiries(now.date()).await?;
+        app.feed.state().expiries = expiries;
+    }
+    if market_open(now) { save_chains(app, now).await } else { Ok(()) }
 }
 
 async fn save_chains(app: &App, now: NaiveDateTime) -> Result<(), AppError> {

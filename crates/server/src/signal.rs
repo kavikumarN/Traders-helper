@@ -41,6 +41,10 @@ pub enum Reason {
     Blocked { block: Block },
     Event { name: String, at: NaiveDateTime },
     NoExpiry,
+    /// The lot size in Settings differs from Alice Blue's, so every risk figure would be wrong.
+    LotSize { settings: i64, broker: i64 },
+    /// Settings still hold the placeholder capital.
+    SettingsNeeded,
     NoSetup,
 }
 
@@ -74,8 +78,9 @@ pub async fn view(State(app): State<App>) -> Result<Json<View>, AppError> {
     let now = (app.clock)();
     let Nifty { source, study, forming } = nifty::load(&app, now).await?;
     let matched = nifty::match_state(&app).await?;
-    let (book, levels, events) =
-        app.with(move |s| Ok((Book::load(s)?, s.levels(now.date())?, s.events(now.date())?))).await?;
+    let (book, levels, events, settings_version) = app
+        .with(move |s| Ok((Book::load(s)?, s.levels(now.date())?, s.events(now.date())?, s.settings()?.1)))
+        .await?;
     let risk_limit = account_at(&book.settings, &book.trades, &book.flows, now + Duration::minutes(1)).risk_limit;
     let expiries = app.feed.expiries();
 
@@ -105,6 +110,12 @@ pub async fn view(State(app): State<App>) -> Result<Json<View>, AppError> {
         } else if study.candles.last().is_none_or(overdue) {
             reasons.push(Reason::DataStale);
         }
+    }
+    if settings_version == 1 {
+        reasons.push(Reason::SettingsNeeded);
+    }
+    if let Some(broker) = app.feed.lot_size().filter(|lot| *lot != book.settings.lot_size) {
+        reasons.push(Reason::LotSize { settings: book.settings.lot_size, broker });
     }
     let day = day_status(&book.settings, &book.trades, &book.flows, now, None);
     reasons.extend(day.blocks.into_iter().map(|block| Reason::Blocked { block }));
