@@ -48,7 +48,7 @@ export function Stocks(props: {
           <Choice label="Index" value={group} options={GROUPS} onChange={setGroup} />
           <table>
             <thead>
-              <tr><th>Stock</th><th className="num">Last</th><th className="num">Chg%</th>{group !== "all" && <th className="num">Points</th>}</tr>
+              <tr><th>Stock</th>{group === "all" && <th className="num">Last</th>}<th className="num">Chg%</th>{group !== "all" && <th className="num">Points</th>}</tr>
             </thead>
             <tbody>
               {shown.map((q) => (
@@ -56,7 +56,7 @@ export function Stocks(props: {
                   <td>
                     <button type="button" className="link" aria-current={q.symbol === symbol || undefined}>{q.symbol}</button>
                   </td>
-                  <td className="num">{price(q.last)}</td>
+                  {group === "all" && <td className="num">{price(q.last)}</td>}
                   <td className={`num ${tone(q.last - q.previous_close)}`}>{percent(change(q))}</td>
                   {group !== "all" && <Points points={partOf(q, group)?.points ?? null} />}
                 </tr>
