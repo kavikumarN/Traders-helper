@@ -4,6 +4,8 @@ A local app that helps one trader follow their own NIFTY option rules and measur
 
 **What it has:** a rule checker, risk limits, trade log, stock pages, options, SMC marks, a review screen and automatic exits. Prices are real once you connect Alice Blue. Until then, every price, volume and chart is made up and labelled as a sample.
 
+**On this page:** [Run it](#run-it) · [Connect Alice Blue](#connect-alice-blue) · [System design](#system-design) · [Develop](#develop)
+
 ## Keys
 
 | Key | Action |
@@ -162,6 +164,237 @@ npm test --prefix apps/web
 ```
 
 Money and prices are whole paise in the code, the API and the database. Times are India time.
+
+## System design
+
+The app is one server, one database and one web page, all on your own computer. It is built for one trader, and a few choices shape everything else:
+
+| Choice | Reason |
+| --- | --- |
+| Runs only on your computer | Your trades, secret and orders never pass through anyone else's server |
+| Decides on closed candles only | A forming candle can still change its answer |
+| Says WAIT when anything is missing or old | A missed trade costs less than a wrong one |
+| Never places an order | You take every trade. The app can only move an exit order you already placed |
+| Keeps the rules apart from everything else | Each rule can be tested without a broker, a database or a clock |
+
+### The parts
+
+```mermaid
+flowchart TB
+    you(["You, in a browser"])
+    subgraph computer["Your computer, in Docker"]
+        subgraph app["app container"]
+            web["Web app<br/>React"]
+            server["Server<br/>Rust and Axum"]
+            rules["Trading rules<br/>pure Rust"]
+        end
+        db[("Postgres<br/>no network")]
+        login[/"Alice Blue login file"/]
+    end
+    alice["Alice Blue ANT API"]
+    gdelt["GDELT news"]
+
+    you -->|"localhost:8787"| web
+    web -->|"/api, JSON"| server
+    server --> rules
+    server <-->|"socket file"| db
+    server <--> login
+    server <-->|"prices, one exit order"| alice
+    server -->|"company name"| gdelt
+```
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Web app | `apps/web` | Draws the nine screens. It asks the server for every trading answer |
+| Server | `crates/server` | Serves the web app and the API, collects prices, and runs auto exits |
+| Trading rules | `crates/domain` | Indicators, entry rules, limits, charges, options maths, SMC, exits and the review. It does no input or output |
+| Database | `db` in `compose.yaml` | Keeps trades, settings and prices |
+
+The server runs two jobs in the background for as long as it is open. The **collector** wakes just after each minute ends. The **exit guard** looks at open trades every 5 seconds.
+
+### From Alice Blue to each screen
+
+```mermaid
+flowchart TB
+    api["Alice Blue"] --> collector["Collector<br/>every minute"]
+    collector --> minutes[("minutes")]
+    collector --> chains[("option_snapshots")]
+    minutes --> five["5-minute candles<br/>closed and forming"]
+    five --> study["EMA, VWAP<br/>and volume average"]
+    study --> nifty["Nifty"]
+    study --> checker["Rule checker<br/>on the Dashboard"]
+    five --> smc["SMC"]
+    minutes --> stocks["Stocks"]
+    minutes --> review["Review"]
+    trades[("trades")] --> checker
+    trades --> review
+    api -->|"live chain"| options["Options"]
+```
+
+1. **Collect.** Each minute, the collector saves the last closed one-minute candle for Nifty and Bank Nifty. The stocks follow when a 5-minute candle closes. It also saves the option chain for the two nearest expiries while the market is open.
+2. **Fill gaps.** Each request starts an hour before the newest saved candle, or 21 days back when there is none, so a closed laptop leaves no hole in the candles. Missed option chains can't be downloaded later.
+3. **Join.** One-minute candles become 5-minute candles. A candle counts as closed only when its last minute has arrived.
+4. **Add volume.** Nifty's volume is the total of its 50 stocks. If any stock is missing from a candle, VWAP and the volume average stay empty and the rules that need them stay unanswered.
+5. **Work out answers.** The rules run again each time a screen asks. Nothing calculated is stored, so changing a setting takes effect at once.
+
+Requests to Alice Blue are at least 210 ms apart, which stays inside its limits. Until you connect an account, prices are made up and labelled as samples, and the decision is always WAIT.
+
+### Logging in
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant App
+    participant Alice as Alice Blue
+    You->>App: Press Log in
+    App->>You: Send you to Alice Blue's page
+    You->>Alice: Enter your password there
+    Alice->>You: Send you back with a one-time code
+    You->>App: Pass on the code
+    App->>Alice: Code, plus a hash made with the API secret
+    Alice->>App: Session for today
+    App->>App: Save it in the login file
+```
+
+The app never sees your password. The session lasts for the day, so you log in once each trading day. A code is accepted only within 15 minutes of pressing the button.
+
+### How the rule checker decides
+
+```mermaid
+flowchart TB
+    match["Chart match passed?"] -->|Yes| fresh["Market open, prices up to date?"]
+    fresh -->|Yes| account["Settings right, within your limits,<br/>no news event near?"]
+    account -->|Yes| five["All five rules pass for CE or PE?"]
+    five -->|Yes| buy(["BUY CE or BUY PE, open for 2 candles"])
+    match -->|No| wait(["WAIT, and why"])
+    fresh -->|No| wait
+    account -->|No| wait
+    five -->|No| wait
+```
+
+The diagram shows the order in which reasons are listed. The app checks everything each time and shows all the reasons that apply.
+
+| Rule | What passes |
+| --- | --- |
+| 1. Time | 9:45 to 12:00, or 13:30 to 14:45. Tuesday's own expiry only before 11:00 |
+| 2. Trend | CE: EMA 9 above 21 above 50, and price above a rising VWAP. PE is the reverse |
+| 3. Pullback | A touch of EMA 21 or VWAP, no close beyond EMA 50, then the first close back beyond EMA 9 |
+| 4. Volume | At least the average of 20 candles |
+| 5. Stop and target | The stop fits the point limit and your risk limit, and the target is at least twice as far |
+
+A BUY also names the strikes that fit your risk, the expiry, the price to enter beyond and the price at which the trade is gone. Limits cover buys a day, profit and loss for the day, loss for the week, drawdown and an open trade.
+
+### How auto exits decide
+
+```mermaid
+flowchart TB
+    tick(["Every 5 seconds, for an open trade"]) --> safe["Switch on, price under 2 minutes old,<br/>exactly one matching stop order?"]
+    safe -->|Yes| next["Time to raise the stop, sell at the<br/>target, or put the stop back?"]
+    next -->|Yes| held["Same quantity still held?"]
+    held -->|Yes| modify(["Change that one order,<br/>then read it back"])
+    safe -->|No| leave(["Leave the order alone,<br/>and say why"])
+    next -->|No| leave
+    held -->|No| leave
+```
+
+- **One order.** The stop and the target are the same order, changed as needed. Two separate sell orders could both fill and leave you short.
+- **The order book decides.** Alice Blue's "Ok" only means that it received a request. The app believes a change when it reads it back.
+- **Retries.** A change that doesn't happen is sent again after a minute, three times at most. Putting back a missing stop is tried every 10 seconds until it works.
+- **Turning a switch off** stops new changes at once. If the order is at its target by then, the app still puts the stop back if the price falls away.
+- **Restarts.** The best close so far and whether the order is at its target are saved, so the app carries on after a restart.
+- **If the app stops,** your last order stays at Alice Blue as it was. If that was a sell order at the target, there is no stop until you or the app put one back.
+- **Paper trades** follow the same plan without any order.
+
+This part has been tested only against a pretend order book.
+
+### The database
+
+```mermaid
+erDiagram
+    trades ||--o| screenshots : "has"
+    trades ||--o| exit_states : "followed by"
+    trades ||--o{ exit_log : "records"
+    trades {
+        text id PK
+        text mode "live or paper"
+        text side "CE or PE"
+        timestamp entry_at
+        bigint entry_premium
+        jsonb rules "five answers"
+        bigint one_r "risk at entry"
+        bigint version
+    }
+    exit_states {
+        text trade_id PK
+        bigint stop
+        bigint best_close
+        boolean at_target
+    }
+    exit_log {
+        bigint id PK
+        timestamp at
+        boolean real
+        text message
+    }
+    screenshots {
+        text trade_id PK
+        bytea bytes
+    }
+```
+
+| Table | Holds |
+| --- | --- |
+| `settings` | Your capital, limits and lot size, in one row |
+| `trades`, `screenshots` | The trade log. A trade is never deleted, only marked void with a reason |
+| `cash_flows` | Deposits and withdrawals, for working out drawdown |
+| `minutes` | Closed one-minute candles, by time and symbol |
+| `option_snapshots` | The option chain at each minute |
+| `chart_checks` | Whether the app and your TradingView chart agreed on each candle |
+| `day_levels`, `events` | The support, resistance and news times you enter |
+| `rule_decisions` | What you decided about each rule in a review |
+| `exit_switches`, `exit_states`, `exit_log` | Auto exits: the switches, what they know, and what they did |
+| `schema_version` | Which table changes have been applied |
+
+- **Money and prices are whole paise,** so sums are exact. Times are India time.
+- **The tables refuse bad data,** such as a stop above the entry or an exit before it.
+- **Saving twice is safe.** Each trade has an id made by the browser, so a repeated save stores one trade. Each edit carries a version number, so an old browser tab can't overwrite a newer edit.
+- **Table changes** are numbered scripts in `crates/server/src/schema`. The server runs any new ones as it starts, all together or not at all.
+
+### Docker
+
+| Container | Network | Volumes |
+| --- | --- | --- |
+| `app` | Port 8787, on this computer only | `login` for the Alice Blue login, `database-socket` read-only |
+| `db` | None | `database` for the data, `database-socket` |
+
+The app image is built in three stages: the web app, the server, then a small Debian image with only the results. The app waits until the database is ready, and connects again by itself if the database restarts. Docker starts both again after a crash or a reboot.
+
+### Security
+
+| Risk | Protection |
+| --- | --- |
+| Someone else on your network opens the app | The port is published on `127.0.0.1` only |
+| A website in your browser calls the app | The server checks where each request came from, and refuses other sites |
+| Someone reaches the database | It has no network. Only the app shares its socket file |
+| The API secret leaks | It is only in the login volume. It is never sent to the browser, logged, built into the image or included in a database backup |
+| A flaw in the app is used against your computer | Both containers run without admin rights, and the app's file system is read-only |
+| The app changes the wrong order | Off by default, one matching order only, and the position is checked before each change |
+
+Anyone who can use your computer account can open the app, because it has no login of its own. Lock the computer when you leave it.
+
+### When something fails
+
+| Failure | What happens |
+| --- | --- |
+| Internet or Alice Blue stops | The decision becomes WAIT when candles are late, and gaps are filled later. Auto exits change nothing |
+| The day's login ends | Collection and auto exits stop, and the dashboard says so if a switch is on |
+| The database stops | Screens show an error, auto exits change nothing, and the app reconnects |
+| The computer sleeps | Nothing runs. Your order stays at Alice Blue as it was |
+| The clock falls behind | Auto exits refuse to act on a price that seems to come from the future |
+
+### What isn't proven yet
+
+The app has been tested with made-up data and a pretend Alice Blue. Its real login, prices, order replies and match with your TradingView chart still need checking with a real account.
 
 ## Data and credits
 
