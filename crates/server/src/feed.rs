@@ -34,6 +34,7 @@ pub const NIFTY_50: [&str; 50] = [
 
 /// How far back the first download goes.
 const HISTORY: i64 = 21;
+const CHAIN_AGE: Duration = Duration::seconds(30);
 /// Asking for a little that is already saved repairs any minute that was missed.
 const OVERLAP: i64 = 60;
 
@@ -41,6 +42,7 @@ const OVERLAP: i64 = 60;
 struct State {
     contracts: Option<(NaiveDate, HashMap<String, String>, Option<i64>)>,
     expiries: Vec<(NaiveDate, String)>,
+    chains: HashMap<NaiveDate, (NaiveDateTime, Vec<Strike>)>,
     last: Option<HashMap<String, NaiveDateTime>>,
     daily: HashMap<String, (NaiveDateTime, Vec<Candle>)>,
     problem: Option<String>,
@@ -115,6 +117,26 @@ impl Feed {
         self.state().contracts.as_ref()?.1.get(symbol).cloned()
     }
 
+    /// The option chain for one expiry, no more than half a minute old.
+    pub async fn chain(
+        &self,
+        app: &App,
+        expiry: NaiveDate,
+        now: NaiveDateTime,
+    ) -> Result<(NaiveDateTime, Vec<Strike>), AppError> {
+        let (saved, name) = {
+            let state = self.state();
+            let name = state.expiries.iter().find(|(day, _)| *day == expiry).map(|(_, name)| name.clone());
+            (state.chains.get(&expiry).filter(|(at, _)| now - *at < CHAIN_AGE).cloned(), name)
+        };
+        if let Some(saved) = saved {
+            return Ok(saved);
+        }
+        let strikes = app.alice.option_chain(&name.ok_or(AppError::NotFound)?, now.date()).await?;
+        self.state().chains.insert(expiry, (now, strikes.clone()));
+        Ok((now, strikes))
+    }
+
     /// NIFTY's lot size in today's contract file.
     pub fn lot_size(&self) -> Option<i64> {
         self.state().contracts.as_ref()?.2
@@ -160,6 +182,7 @@ async fn round(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
         let lot = app.alice.nifty_lot_size().await.unwrap_or_default();
         let mut state = app.feed.state();
         state.expiries.clear();
+        state.chains.clear();
         state.contracts = Some((today, tokens, lot));
     }
     if app.feed.state().last.is_none() {
@@ -245,8 +268,8 @@ async fn options(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
 
 async fn save_chains(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
     let expiries = app.feed.state().expiries.clone();
-    for (expiry, name) in expiries.into_iter().take(2) {
-        let strikes = app.alice.option_chain(&name, now.date()).await?;
+    for (expiry, _) in expiries.into_iter().take(2) {
+        let (_, strikes) = app.feed.chain(app, expiry, now).await?;
         if strikes.is_empty() {
             continue;
         }

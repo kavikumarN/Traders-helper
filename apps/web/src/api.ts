@@ -361,6 +361,36 @@ export interface Replay {
   rows: { time: string; close: number; side: SideCheck }[];
 }
 
+export type Buildup = "long_buildup" | "short_buildup" | "short_covering" | "long_unwinding";
+
+export interface OptionView {
+  last: number;
+  change: number | null;
+  oi: number;
+  oi_change: number;
+  buildup: Buildup | null;
+  volatility: number | null;
+  delta: number | null;
+  daily_decay: number | null;
+}
+
+export interface OptionChain {
+  as_of: string;
+  expiries: string[];
+  expiry: string;
+  expiry_ok: boolean;
+  lot_size: number;
+  delta_atm: number;
+  delta_itm1: number;
+  forward: number | null;
+  atm: number | null;
+  strikes: { strike: number; ce: OptionView; pe: OptionView }[];
+  put_call_ratio: number | null;
+  max_pain: number | null;
+  most_call_oi: number | null;
+  most_put_oi: number | null;
+}
+
 export interface MatchImport {
   compared: number;
   agreed: number;
@@ -392,6 +422,7 @@ export const market = {
   replay: (day: string) => request<Replay>("GET", `/signal/replay?day=${day}`),
   addEvent: (event: MarketEvent) => request<void>("POST", "/events", event),
   deleteEvent: (id: string) => request<void>("DELETE", `/events/${id}`),
+  options: (expiry?: string) => request<OptionChain>("GET", `/options${expiry ? `?expiry=${expiry}` : ""}`),
   nifty: () => request<Nifty>("GET", "/nifty"),
   saveCheck: (time: string, agrees: boolean) => request<ChartMatch>("POST", "/nifty/checks", { time, agrees }),
   clearChecks: () => request<ChartMatch>("DELETE", "/nifty/checks"),

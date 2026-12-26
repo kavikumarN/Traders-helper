@@ -431,3 +431,25 @@ async fn the_decision_waits_and_says_why() {
     let bad = json!({"resistance": 25000_00, "support": 26000_00});
     assert_eq!(call(&app, "PUT", "/api/signal/levels", bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn options_are_live_or_absent() {
+    let (status, body) = call(&app(), "GET", "/api/options", Value::Null).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let url = broker::start().await;
+    let state = build("http://127.0.0.1:1", &url, clock);
+    let app = router(state.clone(), None);
+    log_in(&app).await;
+    tick(&state).await;
+    // Monday buys next week's expiry.
+    let (status, chain) = call(&app, "GET", "/api/options", Value::Null).await;
+    assert_eq!((status, chain["expiry"].clone(), chain["expiry_ok"].clone()), (StatusCode::OK, json!("2027-01-05"), json!(true)), "{chain}");
+    assert_eq!((chain["atm"].clone(), chain["strikes"].as_array().unwrap().len()), (json!(26000), 21));
+    let atm = &chain["strikes"][10];
+    assert_eq!((atm["ce"]["last"].clone(), atm["ce"]["buildup"].clone()), (json!(130_00), json!("long_buildup")));
+    assert!((atm["ce"]["delta"].as_f64().unwrap() - 0.5).abs() < 0.02, "{atm}");
+    let (_, near) = call(&app, "GET", "/api/options?expiry=2026-12-29", Value::Null).await;
+    assert_eq!(near["expiry_ok"], false);
+    assert_eq!(call(&app, "GET", "/api/options?expiry=2026-12-30", Value::Null).await.0, StatusCode::BAD_REQUEST);
+}

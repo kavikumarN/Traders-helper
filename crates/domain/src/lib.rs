@@ -5,6 +5,7 @@
 mod limits;
 mod market;
 mod model;
+mod options;
 mod review;
 mod signal;
 mod study;
@@ -14,6 +15,7 @@ mod validate;
 pub use limits::*;
 pub use market::*;
 pub use model::*;
+pub use options::*;
 pub use review::*;
 pub use signal::*;
 pub use study::*;

@@ -7,6 +7,7 @@ mod feed;
 mod market;
 mod news;
 mod nifty;
+mod options;
 mod signal;
 mod store;
 
@@ -103,6 +104,7 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
         .route("/signal/replay", get(signal::replay))
         .route("/events", post(signal::add_event))
         .route("/events/{id}", delete(signal::delete_event))
+        .route("/options", get(options::view))
         .route("/nifty", get(nifty::view))
         .route("/nifty/checks", post(nifty::save_check).delete(nifty::clear_checks))
         .route("/nifty/import", post(nifty::import))

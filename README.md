@@ -35,6 +35,10 @@ The simulator replays an option's candles after entry and compares four exits fo
 
 1R is the entry premium minus the first stop. A close 1R ahead moves the stop to entry plus charges. From a close 2R ahead, the stop sits 1R below the best close. It never moves down, and only moves when a candle has closed. The rules are in `crates/domain/src/trail.rs`.
 
+## Options
+
+The Options screen shows the live NIFTY chain for the expiry your rules allow. Alice Blue sends no volatility or Greeks, so the app works them out from the premiums with the Black-76 formula. They are estimates, and open interest is background, not a signal. The formulas are in `crates/domain/src/options.rs`.
+
 ## Charges
 
 Until you enter a trade's real charges, the app estimates them from [Alice Blue's price list](https://aliceblueonline.com/pricing): ₹20 per order, exchange and SEBI fees with GST, stamp duty and 0.15% securities transaction tax on the sale. It never assumes less than the amount in Settings. The rates are in `crates/domain/src/model.rs`, so update them when they change.

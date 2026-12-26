@@ -1,4 +1,4 @@
-import type { Block, Break, ExitReason, Setup } from "./api";
+import type { Block, Break, Buildup, ExitReason, Setup } from "./api";
 
 export const RULES = [
   "Inside the entry window",
@@ -21,6 +21,13 @@ export const EXITS: Record<ExitReason, string> = {
   target: "Target hit",
   time_exit: "15:10 exit",
   manual: "Closed by choice",
+};
+
+export const BUILDUPS: Record<Buildup, string> = {
+  long_buildup: "Long buildup",
+  short_buildup: "Short buildup",
+  short_covering: "Short covering",
+  long_unwinding: "Long unwinding",
 };
 
 export const BREAKS: Record<Break, string> = {

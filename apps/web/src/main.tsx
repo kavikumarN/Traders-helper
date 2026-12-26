@@ -5,6 +5,7 @@ import { AutoExits } from "./AutoExits";
 import { type Command, TABS, type Tab, readCommand } from "./commands";
 import { Dashboard } from "./Dashboard";
 import { NiftyPage } from "./NiftyPage";
+import { OptionsPage } from "./OptionsPage";
 import { SettingsPage } from "./SettingsPage";
 import { Stocks } from "./Stocks";
 import "./styles.css";
@@ -81,6 +82,8 @@ function App() {
           <NiftyPage />
         ) : tab === "stocks" ? (
           <Stocks quotes={quotes} error={error} symbol={symbol} onSelect={setSymbol} />
+        ) : tab === "options" ? (
+          <OptionsPage />
         ) : tab === "log" ? (
           <TradeLog {...pages} />
         ) : tab === "exits" ? (
