@@ -273,7 +273,7 @@ async fn save_chains(app: &App, now: NaiveDateTime) -> Result<(), AppError> {
         if strikes.is_empty() {
             continue;
         }
-        let body = serde_json::to_string(&slim(&strikes)).map_err(|e| AppError::Internal(e.to_string()))?;
+        let body = serde_json::to_value(slim(&strikes)).map_err(|e| AppError::Internal(e.to_string()))?;
         app.with(move |store| store.save_option_snapshot(this_minute(now), expiry, &body)).await?;
     }
     Ok(())

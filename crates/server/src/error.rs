@@ -24,10 +24,15 @@ pub enum AppError {
     /// Alice Blue is set up, but today's login is missing or has ended.
     #[error("Log in to Alice Blue for today, under Settings.")]
     LoginNeeded,
-    #[error("database error: {0}")]
-    Db(#[from] rusqlite::Error),
+    #[error("database error: {}", describe(.0))]
+    Db(#[from] postgres::Error),
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+/// Leaves out the detail line, which can hold a trade's values.
+fn describe(error: &postgres::Error) -> String {
+    error.as_db_error().map_or_else(|| error.to_string(), |e| format!("{} ({})", e.message(), e.code().code()))
 }
 
 impl IntoResponse for AppError {

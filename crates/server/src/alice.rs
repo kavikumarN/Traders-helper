@@ -1,4 +1,4 @@
-//! Alice Blue's ANT API. The app code and secret are typed in on this computer and stay in one
+//! Alice Blue's ANT API. The app code and secret are typed in on the Settings screen and stay in one
 //! file in the data folder. Log lines never include the secret, login codes or session.
 
 use std::{
